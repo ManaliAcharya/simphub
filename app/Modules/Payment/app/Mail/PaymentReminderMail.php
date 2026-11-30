@@ -57,6 +57,20 @@ class PaymentReminderMail extends Mailable
 
     public function content(): Content
     {
+        // PMSs with templates by trigger: the reminder is the original email (same template,
+        // header, footer and details); only the subject differs.
+        if (PaymentEmailTemplate::usesTriggerTemplates($this->invoice)) {
+            return (new PaymentLinkMail(
+                $this->invoice,
+                $this->session,
+                $this->paymentUrl,
+                $this->pdfContent,
+                false,
+                $this->emailConfig,
+                $this->fromName,
+            ))->content();
+        }
+
         $client = $this->invoice->pms_client_id
             ? Client::query()->where('pms_client_id', $this->invoice->pms_client_id)->first()
             : null;

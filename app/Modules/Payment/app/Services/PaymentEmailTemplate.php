@@ -105,6 +105,16 @@ final class PaymentEmailTemplate
         return ['kind' => $kind] + $template;
     }
 
+    /**
+     * Whether this invoice's PMS picks its email template by trigger (Clio, Lawcus). Their
+     * reminders are the original email with the template's reminder subject (merchant
+     * standard, 2026-11-30); a new PMS added to LAW_PMS gets the same.
+     */
+    public static function usesTriggerTemplates(Invoice $invoice): bool
+    {
+        return self::isLawFirm($invoice);
+    }
+
     private static function isLawFirm(Invoice $invoice): bool
     {
         return in_array(strtolower((string) $invoice->pms_source), self::LAW_PMS, true);
