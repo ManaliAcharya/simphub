@@ -20,6 +20,10 @@ use Modules\Payment\Services\PaymentLinkService;
  * and only if it's still unpaid then. A firm that's already received the money by check or
  * wire creates the Trust Request and records the payment right away; the delay gives that
  * payment time to land, so the client isn't asked to pay twice.
+ *
+ * The wait is not a queue delay: a sync queue (production) runs delayed jobs at once, so
+ * the link went out immediately. schedule() records when the link is due on the payment
+ * session, and the trust-links:send-due command (every minute) sends what's due.
  */
 class SendTrustRequestLinkJob implements ShouldQueue, ShouldBeUnique
 {
@@ -30,6 +34,10 @@ class SendTrustRequestLinkJob implements ShouldQueue, ShouldBeUnique
 
     /** Long enough for a firm to create a Trust Request and record the check it already has. */
     public const DELAY_SECONDS = 120;
+
+    public const DONE = 'done';
+
+    public const RETRY = 'retry';
 
     public int $tries = 3;
 
@@ -42,9 +50,20 @@ class SendTrustRequestLinkJob implements ShouldQueue, ShouldBeUnique
         public readonly string $invoiceId,
     ) {}
 
-    public static function dispatchDelayed(Invoice $invoice): void
+    /** Marks the invoice's link as due in DELAY_SECONDS; trust-links:send-due sends it then. */
+    public static function schedule(Invoice $invoice): void
     {
-        self::dispatch((string) $invoice->id)->delay(now()->addSeconds(self::DELAY_SECONDS));
+        $session = PaymentSession::query()->where('invoice_id', $invoice->id)->latest('created_at')->first();
+
+        // Already sent, or already waiting (a Clio "updated" event during the wait).
+        if (! $session || $session->payment_link_sent_at !== null || $session->trust_link_due_at !== null) {
+            return;
+        }
+
+        $session->forceFill([
+            'trust_link_due_at'   => now()->addSeconds(self::DELAY_SECONDS),
+            'trust_link_attempts' => 0,
+        ])->save();
     }
 
     public function uniqueId(): string
@@ -52,11 +71,20 @@ class SendTrustRequestLinkJob implements ShouldQueue, ShouldBeUnique
         return $this->invoiceId;
     }
 
-    public function handle(
-        InvoiceLiveStatusResolver $resolver,
-        PaymentLinkService $paymentLinks,
-        LawcusMatterActivityService $lawcusMatterActivity,
-    ): void {
+    /** Only jobs queued before the switch to schedule() still arrive here. */
+    public function handle(): void
+    {
+        if ($this->attempt($this->attempts() >= $this->tries) === self::RETRY) {
+            $this->release($this->backoff);
+        }
+    }
+
+    /**
+     * Sends the link if it's still owed. RETRY when the trust balance couldn't be confirmed
+     * and this isn't the last try; otherwise DONE (sent, or nothing to send).
+     */
+    public function attempt(bool $lastTry): string
+    {
         $invoice = Invoice::query()->find($this->invoiceId);
         $session = $invoice
             ? PaymentSession::query()->where('invoice_id', $invoice->id)->latest('created_at')->first()
@@ -65,15 +93,15 @@ class SendTrustRequestLinkJob implements ShouldQueue, ShouldBeUnique
         // Already sent (e.g. staff used Resend), paid, or the link was disabled meanwhile.
         if (! $session || $session->payment_link_sent_at !== null
             || $session->status === 'COMPLETED' || $session->link_status !== 'active') {
-            return;
+            return self::DONE;
         }
 
         // The matter turned out to be insurer-billed (LEDES) since this was queued.
         if (data_get($invoice->raw_payload, 'email_skipped')) {
-            return;
+            return self::DONE;
         }
 
-        $status = $resolver->resolve($invoice);
+        $status = app(InvoiceLiveStatusResolver::class)->resolve($invoice);
 
         if ($status === 'paid' || $status === 'gone') {
             if ($status === 'paid') {
@@ -86,14 +114,12 @@ class SendTrustRequestLinkJob implements ShouldQueue, ShouldBeUnique
                 'reason'        => $status === 'paid' ? 'nothing_due' : 'gone',
             ]);
 
-            return;
+            return self::DONE;
         }
 
         if ($status === 'unknown') {
-            if ($this->attempts() < $this->tries) {
-                $this->release($this->backoff);
-
-                return;
+            if (! $lastTry) {
+                return self::RETRY;
             }
 
             // Never email a link we couldn't confirm is still owed; staff can still Resend.
@@ -103,11 +129,11 @@ class SendTrustRequestLinkJob implements ShouldQueue, ShouldBeUnique
                 'reason'        => 'trust_balance_unconfirmed',
             ]);
 
-            return;
+            return self::DONE;
         }
 
         $recipientEmails = (array) ($invoice->recipient_emails ?? []);
-        $emailsSent      = $paymentLinks->sendInvoiceLinkOnce($invoice, $session, $recipientEmails);
+        $emailsSent      = app(PaymentLinkService::class)->sendInvoiceLinkOnce($invoice, $session, $recipientEmails);
 
         if ($emailsSent > 0) {
             AuditLogger::log('PAYMENT_LINK_SENT', 'payment_session', $session->id, [
@@ -118,10 +144,12 @@ class SendTrustRequestLinkJob implements ShouldQueue, ShouldBeUnique
             ]);
 
             if ($invoice->pms_source === 'lawcus') {
-                $lawcusMatterActivity->logInvoiceSent($invoice, $recipientEmails);
+                app(LawcusMatterActivityService::class)->logInvoiceSent($invoice, $recipientEmails);
             }
 
             MarkClioBillSentJob::dispatchFor($invoice);
         }
+
+        return self::DONE;
     }
 }

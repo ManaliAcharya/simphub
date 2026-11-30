@@ -84,6 +84,12 @@ class InboundServiceProvider extends ModuleServiceProvider
                 ->withoutOverlapping()
                 ->onOneServer();
 
+            // Trust Request links go out 2 minutes after they're picked up (runs in the
+            // scheduler itself, so the wait holds with a sync queue too).
+            $schedule->command('trust-links:send-due')->everyMinute()
+                ->withoutOverlapping()
+                ->onOneServer();
+
             // Clio webhooks expire; renewed well ahead so bills and Trust Requests keep arriving.
             $schedule->job(RenewClioWebhooksJob::class)->dailyAt('03:00')
                 ->withoutOverlapping()

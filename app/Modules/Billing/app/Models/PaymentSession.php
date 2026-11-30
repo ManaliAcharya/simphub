@@ -31,6 +31,8 @@ class PaymentSession extends Model
             'reminders_paused_at'       => 'datetime',
             'reminder_cycle_started_at' => 'datetime',
             'reminder_cycle_offset'     => 'integer',
+            'trust_link_due_at'         => 'datetime',
+            'trust_link_attempts'       => 'integer',
         ];
     }
 

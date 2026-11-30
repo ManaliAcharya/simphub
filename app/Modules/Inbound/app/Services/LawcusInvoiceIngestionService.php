@@ -167,7 +167,7 @@ class LawcusInvoiceIngestionService
         // A Trust Request's link waits a moment and goes out only if it's still unpaid — the
         // firm may be recording a check or wire it has already received (SendTrustRequestLinkJob).
         if ($result['invoice']->fund_type === 'TRUST') {
-            SendTrustRequestLinkJob::dispatchDelayed($result['invoice']);
+            SendTrustRequestLinkJob::schedule($result['invoice']);
 
             $result['emails_sent'] = 0;
 

@@ -177,7 +177,7 @@ class ClioInvoiceIngestionService
         // A Trust Request's link waits a moment and goes out only if it's still unpaid — the
         // firm may be recording a check or wire it has already received (SendTrustRequestLinkJob).
         if ($isTrust && $sendable && $recipientEmails !== [] && $session->payment_link_sent_at === null) {
-            SendTrustRequestLinkJob::dispatchDelayed($result['invoice']);
+            SendTrustRequestLinkJob::schedule($result['invoice']);
         }
 
         if (! $isTrust && $sendable) {
