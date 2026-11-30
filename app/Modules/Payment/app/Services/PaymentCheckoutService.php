@@ -61,6 +61,15 @@ class PaymentCheckoutService
     {
         $invoice = $session->invoice()->first();
 
+        // QuickBooks: only at submit, so the page never waits on QuickBooks.
+        if ($invoice && (string) $invoice->pms_source === 'quickbooks') {
+            if ($atSubmit) {
+                $this->syncQuickBooksBalance($invoice, $session);
+            }
+
+            return;
+        }
+
         if (! $invoice || (string) $invoice->pms_source !== 'clio') {
             return;
         }
@@ -72,6 +81,24 @@ class PaymentCheckoutService
         }
 
         if ($atSubmit && $result === \Modules\Inbound\Services\ClioLiveBalanceService::UNKNOWN) {
+            throw new RuntimeException('We could not confirm the current balance on this invoice. Please try again in a moment.');
+        }
+    }
+
+    /**
+     * QuickBooks invoices are read live when the customer pays: the amount follows QuickBooks'
+     * balance, a $0 balance closes the link, and a QuickBooks that can't confirm the balance
+     * refuses the payment (agreed with the merchant, 2026-11-30).
+     */
+    private function syncQuickBooksBalance(\Modules\Billing\Models\Invoice $invoice, PaymentSession $session): void
+    {
+        $result = app(\Modules\Inbound\Services\QuickBooksLiveBalanceService::class)->sync($invoice, $session);
+
+        if ($result === \Modules\Inbound\Services\QuickBooksLiveBalanceService::CLOSED) {
+            $session->refresh();
+        }
+
+        if ($result === \Modules\Inbound\Services\QuickBooksLiveBalanceService::UNKNOWN) {
             throw new RuntimeException('We could not confirm the current balance on this invoice. Please try again in a moment.');
         }
     }
@@ -354,10 +381,10 @@ class PaymentCheckoutService
 
         $invoice = $session->invoice()->firstOrFail();
 
-        // The payer agreed to the amount on the page; if Clio's balance moved since, show the
-        // new amount instead of charging a different one.
+        // The payer agreed to the amount on the page; if the live Clio or QuickBooks balance
+        // moved since, show the new amount instead of charging a different one.
         if ($payScope !== self::SCOPE_OUTSTANDING && $expectedBaseCents !== null
-            && (string) $invoice->pms_source === 'clio' && $session->status !== 'COMPLETED'
+            && in_array((string) $invoice->pms_source, ['clio', 'quickbooks'], true) && $session->status !== 'COMPLETED'
             && $expectedBaseCents !== (int) $invoice->amount_cents) {
             throw new RuntimeException(self::BALANCE_CHANGED_MESSAGE);
         }
