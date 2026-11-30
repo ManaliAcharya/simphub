@@ -56,7 +56,11 @@ class SendTrustRequestLinkJobTest extends TestCase
         $activity = Mockery::mock(LawcusMatterActivityService::class);
         $activity->shouldReceive('logInvoiceSent')->times($expectedSends);
 
-        (new SendTrustRequestLinkJob((string) $invoice->id))->handle($resolver, $links, $activity);
+        $this->app->instance(InvoiceLiveStatusResolver::class, $resolver);
+        $this->app->instance(PaymentLinkService::class, $links);
+        $this->app->instance(LawcusMatterActivityService::class, $activity);
+
+        (new SendTrustRequestLinkJob((string) $invoice->id))->attempt(true);
     }
 
     public function test_link_is_sent_when_the_trust_request_is_still_unpaid(): void
@@ -83,16 +87,62 @@ class SendTrustRequestLinkJobTest extends TestCase
         $this->run_job($invoice, 'unpaid', 0);
     }
 
-    public function test_job_waits_thirty_seconds_and_runs_once_per_trust_request(): void
+    /** RR Law, 2026-11-30: on a sync queue (production) the delay was ignored and links went out at once. */
+    public function test_the_link_waits_two_minutes_whatever_the_queue_setup(): void
     {
-        Queue::fake();
-        [$invoice] = $this->trustRequest();
+        config()->set('queue.default', 'sync');
+        $this->travelTo('2026-11-30 12:00:00');
+        [$invoice, $session] = $this->trustRequest();
 
-        SendTrustRequestLinkJob::dispatchDelayed($invoice);
-        SendTrustRequestLinkJob::dispatchDelayed($invoice);
+        $resolver = Mockery::mock(InvoiceLiveStatusResolver::class);
+        $resolver->shouldReceive('resolve')->andReturn('unpaid');
+        $links = Mockery::mock(PaymentLinkService::class);
+        $links->shouldReceive('sendInvoiceLinkOnce')->once()->andReturnUsing(function ($invoice, $session) {
+            $session->forceFill(['payment_link_sent_at' => now()])->save();
 
-        Queue::assertPushed(SendTrustRequestLinkJob::class, 1);
-        Queue::assertPushed(SendTrustRequestLinkJob::class, fn ($job) => $job->delay !== null
-            && abs(now()->diffInSeconds($job->delay)) >= 29);
+            return 1;
+        });
+        $activity = Mockery::mock(LawcusMatterActivityService::class);
+        $activity->shouldReceive('logInvoiceSent')->once();
+        $this->app->instance(InvoiceLiveStatusResolver::class, $resolver);
+        $this->app->instance(PaymentLinkService::class, $links);
+        $this->app->instance(LawcusMatterActivityService::class, $activity);
+
+        SendTrustRequestLinkJob::schedule($invoice);
+        SendTrustRequestLinkJob::schedule($invoice); // a second event during the wait changes nothing
+        $this->assertSame('2026-11-30 12:02:00', $session->fresh()->trust_link_due_at->toDateTimeString());
+
+        $this->travelTo('2026-11-30 12:01:00');
+        $this->artisan('trust-links:send-due')->assertSuccessful(); // too early: nothing sent
+
+        $this->travelTo('2026-11-30 12:02:00');
+        $this->artisan('trust-links:send-due')->assertSuccessful();
+        $this->assertNull($session->fresh()->trust_link_due_at);
+
+        $this->artisan('trust-links:send-due')->assertSuccessful(); // sent once only
+    }
+
+    public function test_an_unconfirmed_balance_is_retried_then_held(): void
+    {
+        $this->travelTo('2026-11-30 12:00:00');
+        [$invoice, $session] = $this->trustRequest();
+
+        $resolver = Mockery::mock(InvoiceLiveStatusResolver::class);
+        $resolver->shouldReceive('resolve')->times(3)->andReturn('unknown');
+        $links = Mockery::mock(PaymentLinkService::class);
+        $links->shouldNotReceive('sendInvoiceLinkOnce');
+        $this->app->instance(InvoiceLiveStatusResolver::class, $resolver);
+        $this->app->instance(PaymentLinkService::class, $links);
+
+        SendTrustRequestLinkJob::schedule($invoice);
+
+        foreach (['12:02:00', '12:02:30', '12:03:00'] as $time) {
+            $this->travelTo("2026-11-30 {$time}");
+            $this->artisan('trust-links:send-due')->assertSuccessful();
+        }
+
+        $this->assertNull($session->fresh()->trust_link_due_at, 'Given up after 3 tries.');
+        $this->assertTrue(\Modules\Audit\Models\AuditLog::query()->where('event_type', 'PAYMENT_LINK_HELD')->exists());
+        $this->assertNull($session->fresh()->payment_link_sent_at);
     }
 }

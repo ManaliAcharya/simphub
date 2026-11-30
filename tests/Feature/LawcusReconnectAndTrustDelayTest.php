@@ -73,13 +73,8 @@ class LawcusReconnectAndTrustDelayTest extends TestCase
 
     public function test_a_trust_request_link_waits_two_minutes(): void
     {
-        Queue::fake();
-        $this->travelTo('2026-11-16 12:00:00');
-
-        $invoice = (new Invoice)->forceFill(['id' => (string) Str::uuid()]);
-        SendTrustRequestLinkJob::dispatchDelayed($invoice);
-
-        Queue::assertPushed(SendTrustRequestLinkJob::class, fn ($job) => $job->delay->equalTo(now()->addMinutes(2)));
+        // The wait itself is tested in SendTrustRequestLinkJobTest (schedule + trust-links:send-due).
+        $this->assertSame(120, SendTrustRequestLinkJob::DELAY_SECONDS);
     }
 
     private function client(): Client

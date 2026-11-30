@@ -87,6 +87,12 @@ class InboundServiceProvider extends ModuleServiceProvider
                 ->withoutOverlapping()
                 ->onOneServer();
 
+            // Trust Request links go out 2 minutes after they're picked up (runs in the
+            // scheduler itself, so the wait holds with a sync queue too).
+            $schedule->command('trust-links:send-due')->everyMinute()
+                ->withoutOverlapping()
+                ->onOneServer();
+
             // Backstop for JobTread's unsigned webhooks; also keeps grant keys in use.
             $schedule->job(PollJobTreadInvoicesJob::class)->everyFiveMinutes()
                 ->withoutOverlapping()
