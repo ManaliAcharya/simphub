@@ -157,10 +157,8 @@ return [
         'webhooks_enabled'     => (bool) env('JOBTREAD_WEBHOOKS_ENABLED', false),
         // Off: a SimpHub payment is not written back to JobTread (nothing is created there).
         'payment_writeback'    => (bool) env('JOBTREAD_PAYMENT_WRITEBACK', false),
-        // When either list is set, only invoices for these recipients / JobTread customer
-        // accounts are processed; every other invoice is ignored (not stored, not emailed).
-        'only_recipients'      => array_values(array_filter(array_map(fn ($v) => strtolower(trim($v)), explode(',', (string) env('JOBTREAD_ONLY_RECIPIENTS', ''))))),
-        'only_account_ids'     => array_values(array_filter(array_map('trim', explode(',', (string) env('JOBTREAD_ONLY_ACCOUNT_IDS', ''))))),
+        // Which invoices are processed and who is emailed is fixed in code while testing:
+        // see Modules\Inbound\Services\JobTreadTestMailGuard::ALLOWED.
     ],
 
     'mindbody' => [

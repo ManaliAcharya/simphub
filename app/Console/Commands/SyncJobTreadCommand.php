@@ -37,8 +37,7 @@ class SyncJobTreadCommand extends Command
 
         $this->line('Webhooks: '.(config('services.jobtread.webhooks_enabled') ? 'on' : 'off')
             .' | Payment write-back: '.(config('services.jobtread.payment_writeback') ? 'on' : 'off')
-            .' | Only accounts: '.(implode(', ', (array) config('services.jobtread.only_account_ids')) ?: '-')
-            .' | Only recipients: '.(implode(', ', (array) config('services.jobtread.only_recipients')) ?: '-'));
+            .' | Only invoices for / emails to: '.implode(', ', \Modules\Inbound\Services\JobTreadTestMailGuard::ALLOWED));
 
         foreach ($connections as $connection) {
             $meta = (array) ($connection->meta ?? []);

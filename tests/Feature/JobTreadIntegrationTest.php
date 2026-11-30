@@ -60,8 +60,6 @@ class JobTreadIntegrationTest extends TestCase
         // Full behaviour; the live-account safety switches have their own tests below.
         config()->set('services.jobtread.webhooks_enabled', true);
         config()->set('services.jobtread.payment_writeback', true);
-        config()->set('services.jobtread.only_recipients', []);
-        config()->set('services.jobtread.only_account_ids', []);
 
         $this->doc = [
             'id'             => 'doc-1',
@@ -74,7 +72,7 @@ class JobTreadIntegrationTest extends TestCase
             'tax'            => 0,
             'issueDate'      => '2026-11-20',
             'dueDate'        => '2026-12-20',
-            'toEmailAddress' => 'customer@example.com',
+            'toEmailAddress' => 'manali@impacttechlab.com',
             'toName'         => 'Jane Homeowner',
             'documentRecipients' => ['nodes' => []],
             'documentPayments'   => ['nodes' => []],
@@ -92,7 +90,7 @@ class JobTreadIntegrationTest extends TestCase
         $this->assertSame(1, $first['emails_sent']);
         $this->assertSame(25000, $first['invoice']->amount_cents);
         $this->assertSame('PENDING', $first['invoice']->status);
-        $this->assertSame(['customer@example.com'], $first['invoice']->recipient_emails);
+        $this->assertSame(['manali@impacttechlab.com'], $first['invoice']->recipient_emails);
         $this->assertSame('Jane Homeowner', $first['invoice']->customer['name']);
 
         // Read again, nothing changed (e.g. the poll after the webhook): no second email.
@@ -192,7 +190,7 @@ class JobTreadIntegrationTest extends TestCase
 
         // Read group by group; the recipients group is left out, the "to" address still works.
         $this->assertSame(1, $result['emails_sent']);
-        $this->assertSame(['customer@example.com'], $result['invoice']->recipient_emails);
+        $this->assertSame(['manali@impacttechlab.com'], $result['invoice']->recipient_emails);
     }
 
     public function test_sync_reads_pending_invoices_and_open_ones(): void
@@ -252,7 +250,7 @@ class JobTreadIntegrationTest extends TestCase
 
         Mail::assertSent(PaymentLinkMail::class, 1);
 
-        config()->set('services.jobtread.only_account_ids', ['acct-me']);
+        $this->doc['toEmailAddress'] = 'real.customer@example.com';
         $this->artisan('jobtread:sync', ['pms_client_id' => $client->pms_client_id, '--document' => 'doc-1'])
             ->expectsOutputToContain('outside_test_filter')
             ->assertSuccessful();
@@ -260,7 +258,6 @@ class JobTreadIntegrationTest extends TestCase
 
     public function test_with_a_recipient_filter_only_the_allowed_address_is_ever_emailed(): void
     {
-        config()->set('services.jobtread.only_recipients', ['manali@impacttechlab.com']);
         $client = $this->connectedClient();
 
         // A real customer is the "to" address; the test address is only among the recipients.
@@ -281,6 +278,42 @@ class JobTreadIntegrationTest extends TestCase
         $this->doc['documentRecipients'] = ['nodes' => []];
         $this->doc['id'] = 'doc-2';
         $this->assertSame('outside_test_filter', app(JobTreadInvoiceIngestionService::class)->ingest('doc-2', ['pms_client_id' => $client->pms_client_id])['skipped']);
+    }
+
+    public function test_with_a_recipient_filter_no_real_email_reaches_anyone_else(): void
+    {
+        $client = $this->connectedClient();
+        Client::query()->whereKey($client->id)->update(['payment_link_admin_email' => 'admin@merchant.test']);
+
+        // Real mailer (array transport), so the guard on the sending event is exercised.
+        config()->set('mail.default', 'array');
+        Mail::clearResolvedInstances();
+        Mail::swap(new \Illuminate\Mail\MailManager(app()));
+
+        $this->doc['toEmailAddress'] = 'real.customer@example.com';
+        $this->doc['documentRecipients'] = ['nodes' => [
+            ['user' => ['emailAddress' => 'manali@impacttechlab.com', 'hasSuppressedEmailAddress' => false]],
+        ]];
+
+        $this->ingest($client);
+
+        // An alert to someone else, sent during JobTread work, is dropped.
+        \Modules\Inbound\Services\JobTreadTestMailGuard::run(fn () => Mail::raw('alert', fn ($m) => $m->to('ops@merchant.test')->subject('Alert')));
+        // Outside JobTread work nothing is touched.
+        Mail::raw('other', fn ($m) => $m->to('someone@else.test')->subject('Other'));
+
+        $sent = collect(Mail::mailer('array')->getSymfonyTransport()->messages())
+            ->map(fn ($m) => $m->getOriginalMessage())
+            ->map(fn ($m) => [
+                'subject' => $m->getSubject(),
+                'to'      => array_map(fn ($a) => $a->getAddress(), array_merge($m->getTo(), $m->getCc(), $m->getBcc())),
+            ]);
+
+        $jobTreadMail = $sent->reject(fn ($m) => $m['subject'] === 'Other');
+        $this->assertNotEmpty($jobTreadMail, 'The payment link still goes out.');
+        $this->assertSame(['manali@impacttechlab.com'], $jobTreadMail->pluck('to')->flatten()->unique()->values()->all());
+        $this->assertFalse($sent->contains('subject', 'Alert'));
+        $this->assertSame(['someone@else.test'], $sent->firstWhere('subject', 'Other')['to']);
     }
 
     public function test_connecting_with_webhooks_switched_off_only_reads(): void
@@ -318,21 +351,14 @@ class JobTreadIntegrationTest extends TestCase
     {
         $client = $this->connectedClient();
 
-        config()->set('services.jobtread.only_recipients', ['me@example.com']);
+        // Fixed in code: no env setting can let another customer's invoice through.
+        $this->doc['toEmailAddress'] = 'real.customer@example.com';
         $this->assertSame('outside_test_filter', $this->ingest($client)['skipped'] ?? null);
         $this->assertFalse(Invoice::query()->where('external_invoice_id', 'doc-1')->exists(), 'Other customers are not stored.');
         Mail::assertNothingSent();
 
-        $this->doc['toEmailAddress'] = 'Me@Example.com';
+        $this->doc['toEmailAddress'] = 'Manali@ImpactTechlab.com';
         $this->assertSame(1, $this->ingest($client)['emails_sent']);
-
-        // Or by JobTread customer account.
-        config()->set('services.jobtread.only_recipients', []);
-        config()->set('services.jobtread.only_account_ids', ['acct-me']);
-        $this->doc['job'] = ['id' => 'job-1', 'location' => ['id' => 'loc-1', 'account' => ['id' => 'acct-other']]];
-        $this->assertSame('outside_test_filter', $this->ingest($client)['skipped'] ?? null);
-        $this->doc['job']['location']['account']['id'] = 'acct-me';
-        $this->assertNotSame('outside_test_filter', $this->ingest($client)['skipped'] ?? null);
     }
 
     /** Responses below are what the live API returned on 2026-11-27. */
@@ -361,8 +387,12 @@ class JobTreadIntegrationTest extends TestCase
             ]],
         ];
 
-        $this->assertSame(['owner@example.com'], JobTreadDocument::recipientEmails($document));
-        $this->assertSame(['to@example.com'], JobTreadDocument::recipientEmails($document + ['toEmailAddress' => 'to@example.com']));
+        $this->assertSame(['owner@example.com'], JobTreadDocument::customerEmails($document));
+        $this->assertSame(['to@example.com'], JobTreadDocument::customerEmails($document + ['toEmailAddress' => 'to@example.com']));
+
+        // While testing, a suppressed test address isn't emailed either.
+        $document['documentRecipients']['nodes'][0]['user']['emailAddress'] = 'manali@impacttechlab.com';
+        $this->assertSame([], JobTreadDocument::recipientEmails($document));
     }
 
     /** Input shapes match what the live API accepted on 2026-11-27 (it rejects a "notify" field). */
@@ -382,6 +412,7 @@ class JobTreadIntegrationTest extends TestCase
         $this->assertSame('credit', $createPayment['type']);
         $this->assertSame('Card', $createPayment['source']);
         $this->assertArrayNotHasKey('notify', $createPayment);
+        $this->assertStringStartsWith('TEST - Paid online via SimpHub (card), ref simphub-gw-txn-1', $createPayment['description'], 'Labelled as a test while testing on HEP\'s live account.');
 
         $apply = $this->mutation('createDocumentPayment');
         $this->assertSame(['documentId' => 'doc-1', 'paymentId' => 'pay-1', 'amount' => 250.0], $apply);

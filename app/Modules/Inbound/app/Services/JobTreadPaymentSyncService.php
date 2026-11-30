@@ -39,6 +39,11 @@ class JobTreadPaymentSyncService
     /** @return bool true when the payment is (now or already) recorded in JobTread */
     public function sync(Transaction $transaction, Invoice $invoice): bool
     {
+        return JobTreadTestMailGuard::run(fn () => $this->runSync($transaction, $invoice));
+    }
+
+    private function runSync(Transaction $transaction, Invoice $invoice): bool
+    {
         $amount = SyncInvoicePaidListener::invoicePortion($transaction, $invoice);
 
         // Writing the payment creates records in the client's JobTread account. While it's
@@ -134,7 +139,7 @@ class JobTreadPaymentSyncService
                     'externalId'     => $externalId,
                     // Free text in JobTread; merchants use "Card" / "Check".
                     'source'         => config('services.jobtread.payment_source') ?: ($this->isAch($transaction) ? 'ACH' : 'Card'),
-                    'description'    => 'Paid online via SimpHub ('.($this->isAch($transaction) ? 'ACH' : 'card').'), ref '.$externalId,
+                    'description'    => JobTreadTestMailGuard::PAYMENT_LABEL.'Paid online via SimpHub ('.($this->isAch($transaction) ? 'ACH' : 'card').'), ref '.$externalId,
                 ], fn ($value) => $value !== null && $value !== ''));
             }
 

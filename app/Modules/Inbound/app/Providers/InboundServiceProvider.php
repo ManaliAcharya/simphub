@@ -3,6 +3,9 @@
 namespace Modules\Inbound\Providers;
 
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Mail\Events\MessageSending;
+use Illuminate\Support\Facades\Event;
+use Modules\Inbound\Services\JobTreadTestMailGuard;
 use Modules\Inbound\Jobs\PollAdvancedMdChargesJob;
 use Modules\Inbound\Jobs\PollJobTreadInvoicesJob;
 use Modules\Inbound\Services\Connectors\JobTreadConnector;
@@ -72,6 +75,9 @@ class InboundServiceProvider extends ModuleServiceProvider
     public function boot(): void
     {
         parent::boot();
+
+        // JobTread live-account testing: only JobTreadTestMailGuard::ALLOWED is ever emailed.
+        Event::listen(MessageSending::class, [JobTreadTestMailGuard::class, 'filter']);
 
         $this->app->booted(function () {
             $schedule = $this->app->make(Schedule::class);

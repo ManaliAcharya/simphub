@@ -57,6 +57,11 @@ class JobTreadInvoiceIngestionService
      */
     public function ingest(string $documentId, array $triggerPayload = []): array
     {
+        return JobTreadTestMailGuard::run(fn () => $this->runIngest($documentId, $triggerPayload));
+    }
+
+    private function runIngest(string $documentId, array $triggerPayload): array
+    {
         $pmsClientId = (string) ($triggerPayload['pms_client_id'] ?? '');
 
         if ($pmsClientId === '') {

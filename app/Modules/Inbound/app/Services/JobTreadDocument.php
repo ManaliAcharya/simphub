@@ -90,22 +90,25 @@ final class JobTreadDocument
     }
 
     /**
-     * Who the invoice goes to: the document's own "to" address, otherwise its recipients
-     * (their address, or their user's), skipping users JobTread has suppressed (bounced or
-     * unsubscribed).
+     * Who SimpHub emails for this invoice. TEMPORARY while testing on HEP's live account:
+     * only JobTreadTestMailGuard::ALLOWED, when it appears anywhere on the invoice, even if
+     * real customers are listed too. Switch back to customerEmails() when testing is done.
      *
      * @return list<string>
      */
     public static function recipientEmails(array $document): array
     {
-        // Testing on a live account: only the allowed addresses are ever emailed, even when
-        // the invoice also lists real customers.
-        $allowed = (array) config('services.jobtread.only_recipients', []);
+        return array_values(array_intersect(self::everyEmail($document), JobTreadTestMailGuard::ALLOWED));
+    }
 
-        if ($allowed !== []) {
-            return array_values(array_intersect(self::everyEmail($document), $allowed));
-        }
-
+    /**
+     * The normal rule (not used while testing): the document's own "to" address, otherwise its
+     * recipients, skipping users JobTread has suppressed (bounced or unsubscribed).
+     *
+     * @return list<string>
+     */
+    public static function customerEmails(array $document): array
+    {
         $emails = [];
 
         if (is_string($document['toEmailAddress'] ?? null)) {
@@ -158,25 +161,10 @@ final class JobTreadDocument
         return null;
     }
 
-    /**
-     * Testing on a live account: when JOBTREAD_ONLY_RECIPIENTS or JOBTREAD_ONLY_ACCOUNT_IDS is
-     * set, only invoices for those recipients or customer accounts are processed. With neither
-     * set, every invoice passes.
-     */
+    /** TEMPORARY while testing on HEP's live account: only invoices carrying an allowed address are processed. */
     public static function passesTestFilter(array $document): bool
     {
-        $recipients = (array) config('services.jobtread.only_recipients', []);
-        $accounts   = (array) config('services.jobtread.only_account_ids', []);
-
-        if ($recipients === [] && $accounts === []) {
-            return true;
-        }
-
-        if ($accounts !== [] && in_array((string) Arr::get($document, 'job.location.account.id'), $accounts, true)) {
-            return true;
-        }
-
-        return $recipients !== [] && array_intersect(self::recipientEmails($document), $recipients) !== [];
+        return self::recipientEmails($document) !== [];
     }
 
     /** The invoice number staff and the customer see. */

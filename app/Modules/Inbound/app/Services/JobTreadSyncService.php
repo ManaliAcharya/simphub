@@ -36,6 +36,11 @@ class JobTreadSyncService
      */
     public function sync(JobTreadConnection $connection, array $documentIds = []): array
     {
+        return JobTreadTestMailGuard::run(fn () => $this->runSync($connection, $documentIds));
+    }
+
+    private function runSync(JobTreadConnection $connection, array $documentIds): array
+    {
         $counts = ['checked' => 0, 'emailed' => 0, 'failed' => 0];
 
         if ((int) $connection->consecutive_failures >= self::MAX_CONSECUTIVE_FAILURES) {
