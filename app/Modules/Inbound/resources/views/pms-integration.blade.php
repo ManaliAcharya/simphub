@@ -2891,7 +2891,11 @@
                                         </td>
 
                                         <td>
-                                            {{ optional($invoice->created_at)->format('Y-m-d') ?? '-' }}
+                                            @if ($invoice->created_at)
+                                                <time class="js-local-time" data-format="date" datetime="{{ $invoice->created_at->copy()->utc()->toIso8601String() }}">{{ $invoice->created_at->format('Y-m-d') }}</time>
+                                            @else
+                                                -
+                                            @endif
                                         </td>
 
                                         @foreach ([$invoice->email_status, $invoice->payment_status] as $listStatus)
@@ -2911,7 +2915,7 @@
                                                 </span>
                                                 @if ($listStatus['at'])
                                                     <div style="font-size:12px;color:#4b5563;margin-top:3px;">
-                                                        {{ $listStatus['at']->format('M j, Y g:i A') }}
+                                                        <time class="js-local-time" datetime="{{ $listStatus['at']->copy()->utc()->toIso8601String() }}">{{ $listStatus['at']->copy()->utc()->format('M j, Y g:i A') }} UTC</time>
                                                     </div>
                                                 @endif
                                                 @if ($listStatus['detail'])
@@ -3042,6 +3046,20 @@
                             </div>
                         </dialog>
                         <script>
+                            // Invoice list times arrive in UTC; show them in the viewer's own timezone.
+                            // The server-rendered text (UTC, labelled) stays if the browser can't convert.
+                            document.querySelectorAll('time.js-local-time').forEach(function (node) {
+                                var d = new Date(node.getAttribute('datetime'));
+                                if (isNaN(d)) { return; }
+                                if (node.dataset.format === 'date') {
+                                    var p = function (n) { return (n < 10 ? '0' : '') + n; };
+                                    node.textContent = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+                                } else {
+                                    node.textContent = d.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+                                }
+                                node.title = d.toUTCString();
+                            });
+
                             (function () {
                                 var dialog = document.getElementById('invoice-history-dialog');
                                 var content = document.getElementById('invoice-history-content');
@@ -3051,7 +3069,7 @@
 
                                 var when = function (iso) {
                                     var d = new Date(iso);
-                                    return isNaN(d) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+                                    return isNaN(d) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
                                 };
                                 var el = function (tag, cls, text) {
                                     var n = document.createElement(tag);
