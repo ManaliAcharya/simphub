@@ -9,15 +9,19 @@ use Symfony\Component\Mime\Email;
 
 /**
  * TEMPORARY, while testing on HEP's live JobTread account: every email sent during JobTread
- * work (payment links, the admin copy, merchant and ops alerts) goes only to the address
- * below. Other addresses are removed from To/Cc/Bcc, and an email left with no allowed
+ * work (payment links, the admin copy, merchant and ops alerts) goes only to the addresses
+ * below (lowercase). Other addresses are removed from To/Cc/Bcc, and an email left with no allowed
  * recipient is not sent at all. Fixed in code on purpose: no env setting can widen it.
  * Also limits which invoices are processed (JobTreadDocument::passesTestFilter), and labels
  * every payment SimpHub records in JobTread as a test (PAYMENT_LABEL).
  */
 final class JobTreadTestMailGuard
 {
-    public const ALLOWED = ['manali@impacttechlab.com'];
+    public const ALLOWED = [
+        'manali@impacttechlab.com',
+        'arshad@impacttechlab.com',
+        'gq@gonorthstarsolutions.com',
+    ];
 
     /** Put in front of the description of every payment written to JobTread while testing. */
     public const PAYMENT_LABEL = 'TEST - ';

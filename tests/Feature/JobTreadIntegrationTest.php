@@ -280,6 +280,24 @@ class JobTreadIntegrationTest extends TestCase
         $this->assertSame('outside_test_filter', app(JobTreadInvoiceIngestionService::class)->ingest('doc-2', ['pms_client_id' => $client->pms_client_id])['skipped']);
     }
 
+    public function test_every_allowed_tester_on_the_invoice_gets_the_link_and_no_real_customer_does(): void
+    {
+        $client = $this->connectedClient();
+
+        $this->doc['toEmailAddress'] = 'GQ@GoNorthstarSolutions.com';
+        $this->doc['documentRecipients'] = ['nodes' => [
+            ['user' => ['emailAddress' => 'arshad@impacttechlab.com', 'hasSuppressedEmailAddress' => false]],
+            ['user' => ['emailAddress' => 'real.customer@example.com', 'hasSuppressedEmailAddress' => false]],
+        ]];
+
+        $result = $this->ingest($client);
+
+        $this->assertSame(['gq@gonorthstarsolutions.com', 'arshad@impacttechlab.com'], $result['invoice']->recipient_emails);
+        Mail::assertSent(PaymentLinkMail::class, fn ($mail) => $mail->hasTo('gq@gonorthstarsolutions.com'));
+        Mail::assertSent(PaymentLinkMail::class, fn ($mail) => $mail->hasTo('arshad@impacttechlab.com'));
+        Mail::assertNotSent(PaymentLinkMail::class, fn ($mail) => $mail->hasTo('real.customer@example.com'));
+    }
+
     public function test_with_a_recipient_filter_no_real_email_reaches_anyone_else(): void
     {
         $client = $this->connectedClient();
