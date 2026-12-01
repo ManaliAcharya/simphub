@@ -118,9 +118,22 @@ class LawcusPaymentSyncService
         $accountId   = $this->destinationAccountId($client, $invoice);
         $invoiceUuid = (string) $invoice->external_invoice_id;
         $current     = $this->api->fetchBill($connection, $invoiceUuid);
+        $trust       = $invoice->fund_type === 'TRUST';
 
         if ($this->alreadyRecorded($current, $transaction)) {
+            if ($trust) {
+                $this->ensureOnMatter($client, $transaction, $invoice, $current);
+            }
+
             return;
+        }
+
+        // Trust money is linked to its matter by the matter's UUID; without one it would land
+        // on the client's trust with no matter, so it isn't recorded at all.
+        $matter = $trust ? $this->trustMatter($current, $invoice) : null;
+
+        if ($trust && $matter === null) {
+            throw new RuntimeException("Trust Request {$invoice->invoice_number} has no matter in Lawcus; trust payment not recorded.");
         }
 
         $amountDue = (float) Arr::get($current, 'data.amount_due', 0);
@@ -156,14 +169,13 @@ class LawcusPaymentSyncService
                 'destination_id'        => $accountId,
                 'source_type'           => $this->isAch($transaction) ? 'ACH' : 'CREDIT_CARD',
                 'note'                  => $this->reference($transaction),
-                // Trust money must land on the matter's trust balance so the firm can later
-                // apply it with "use matter trust balance"; without it Lawcus credits the
-                // client's trust account with no matter.
-                'matter_id'             => $invoice->fund_type === 'TRUST' && is_numeric($invoice->external_matter_id)
-                    ? (int) $invoice->external_matter_id
-                    : null,
-                'destination_item_id'   => null,
-                'destination_item_type' => null,
+                // Trust money must land on the matter's trust balance. Lawcus links it through
+                // destination_item_id = the matter's UUID with type MATTER (what its own
+                // "Record payment" dialog sends); matter_id alone is ignored and leaves the
+                // money on the client's trust with no matter (RR Law, 2026-11-29).
+                'matter_id'             => $matter['id'] ?? null,
+                'destination_item_id'   => $matter['uuid'] ?? null,
+                'destination_item_type' => $matter ? 'MATTER' : null,
             ]);
         } catch (Throwable $exception) {
             // A timeout or error response doesn't prove nothing was recorded — check the
@@ -175,6 +187,10 @@ class LawcusPaymentSyncService
             throw new RuntimeException($postError
                 ? "Lawcus did not record the payment on invoice {$invoice->invoice_number}: {$postError->getMessage()}"
                 : "Lawcus accepted the payment request but invoice {$invoice->invoice_number}'s amount due did not drop by {$amount}.");
+        }
+
+        if ($trust) {
+            $this->ensureOnMatter($client, $transaction, $invoice, $this->api->fetchBill($connection, $invoiceUuid));
         }
 
         AuditLogger::log('PMS_PAYMENT_RECORDED', 'invoice', $invoice->id, [
@@ -227,6 +243,104 @@ class LawcusPaymentSyncService
 
         return $this->alreadyRecorded($after, $transaction)
             && $amountDueAfter <= round($amountDueBefore - $amount, 2) + 0.005;
+    }
+
+    /**
+     * The Trust Request's matter as Lawcus links trust money: its numeric id and UUID. Read
+     * from the invoice just fetched, else from what was stored at ingestion.
+     *
+     * @return array{id: int|null, uuid: string}|null
+     */
+    private function trustMatter(array $current, Invoice $invoice): ?array
+    {
+        $stored = (array) data_get($invoice->raw_payload, 'invoice.data', []);
+
+        foreach ([(array) Arr::get($current, 'data', []), $stored] as $data) {
+            $uuid = trim((string) ($data['matter_uuid'] ?? $data['matteruuid'] ?? data_get($data, 'matter.uuid') ?? ''));
+
+            if ($uuid !== '') {
+                $id = $data['matter_id'] ?? data_get($data, 'matter.id') ?? $invoice->external_matter_id;
+
+                return ['id' => is_numeric($id) ? (int) $id : null, 'uuid' => $uuid];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * A trust payment counts as recorded only when Lawcus put it on the Trust Request's matter;
+     * otherwise the matter's trust balance stays at $0 although the client's trust holds the
+     * money. Recording it again would double the deposit, so the firm (and ops) are asked once
+     * to assign the existing payment to the matter instead, and the sync is left FAILED.
+     */
+    private function ensureOnMatter(?Client $client, Transaction $transaction, Invoice $invoice, array $bill): void
+    {
+        $payment = collect((array) Arr::get($bill, 'payments', []))
+            ->first(fn ($p) => is_array($p) && $this->alreadyRecorded(['payments' => [$p]], $transaction));
+
+        $expected = $this->trustMatter($bill, $invoice);
+        $onMatter = is_array($payment) && (
+            ($expected['uuid'] ?? null) !== null && (string) ($payment['destination_item_id'] ?? '') === $expected['uuid']
+            || ($expected['id'] ?? null) !== null && (string) ($payment['matter_id'] ?? '') === (string) $expected['id']
+        );
+
+        if ($onMatter) {
+            return;
+        }
+
+        $this->askFirmToAssignMatter($client, $transaction, $invoice, is_array($payment) ? $payment : []);
+
+        throw new LawcusPaymentNeedsReview("Lawcus recorded the trust payment on Trust Request {$invoice->invoice_number} without its matter; assign the existing payment to the matter (do not record it again).");
+    }
+
+    private function askFirmToAssignMatter(?Client $client, Transaction $transaction, Invoice $invoice, array $payment): void
+    {
+        $event = 'LAWCUS_TRUST_MATTER_ALERT_SENT';
+
+        $alreadySent = AuditLog::query()
+            ->where('event_type', $event)
+            ->where('payload->transaction_id', $transaction->id)
+            ->exists();
+
+        $recipients = array_values(array_unique(array_filter([
+            $this->firmEmail($client),
+            trim((string) config('services.lawcus.ops_alert_email')),
+        ])));
+
+        if ($alreadySent || $recipients === []) {
+            return;
+        }
+
+        $amount = (string) ($payment['credit'] ?? number_format($this->invoicePortion($transaction, $invoice), 2, '.', ''));
+        $date   = substr((string) ($payment['date'] ?? ($transaction->created_at ?? now())->toDateTimeString()), 0, 10);
+        $matter = trim((string) (LawcusLinks::matterName($invoice) ?? $invoice->external_matter_id));
+
+        $body = "A trust payment was recorded in Lawcus but not on its matter, so the matter's trust balance does not show it.\n\n"
+            ."Trust Request: #{$invoice->invoice_number}\n"
+            ."Matter: {$matter}\n"
+            ."Payment: \${$amount} on {$date}, note \"{$this->reference($transaction)}\"\n\n"
+            ."The money is already in the client's trust account. Please assign this existing payment to the matter in Lawcus. "
+            ."Do not record the payment again: that would deposit it twice.";
+
+        try {
+            Mail::raw($body, fn ($mail) => $mail->to($recipients)
+                ->subject("Action needed: trust payment for Trust Request #{$invoice->invoice_number} is not on its matter"));
+        } catch (Throwable $exception) {
+            Log::error('LawcusPaymentSyncService: failed to send the trust-matter alert', [
+                'transaction_id' => $transaction->id,
+                'error'          => $exception->getMessage(),
+            ]);
+
+            return;
+        }
+
+        AuditLogger::log($event, 'invoice', $invoice->id, [
+            'transaction_id'      => $transaction->id,
+            'external_invoice_id' => (string) $invoice->external_invoice_id,
+            'lawcus_payment_id'   => $payment['id'] ?? null,
+            'recipients'          => $recipients,
+        ]);
     }
 
     /**
