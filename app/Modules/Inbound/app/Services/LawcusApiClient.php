@@ -261,6 +261,19 @@ class LawcusApiClient
     }
 
     /**
+     * Saves an edited payment row — the request the Lawcus web app's "Update Payment" sends:
+     * PUT /accounts/{account}/transactions/{id} with the whole row. Lawcus replaces the row,
+     * so the payment comes back with a new id (same amount, date and note).
+     */
+    public function updateTransaction(LawcusConnection $connection, string $accountId, string $transactionId, array $row): array
+    {
+        return (array) $this->apiTokenRequest($connection)
+            ->put('/accounts/'.rawurlencode($accountId).'/transactions/'.rawurlencode($transactionId), $row)
+            ->throw()
+            ->json();
+    }
+
+    /**
      * Adds an entry to a matter's communication log (POST /interactions — documented;
      * there is no public notes endpoint). type is EMAIL, PHONE or SECURE_MESSAGE,
      * type_in OUTBOUND or INBOUND, and participants a JSON-encoded list of
