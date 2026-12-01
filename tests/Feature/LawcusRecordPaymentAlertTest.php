@@ -49,6 +49,14 @@ class LawcusRecordPaymentAlertTest extends TestCase
 
     private int $reportReads = 0;
 
+    /** @var list<array> payment bodies POSTed to Lawcus */
+    private array $posted = [];
+
+    /** Lawcus saving a trust payment without its matter, as it did for matter_id alone. */
+    private bool $lawcusDropsMatter = false;
+
+    private bool $lawcusHasMatterUuid = true;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -91,15 +99,31 @@ class LawcusRecordPaymentAlertTest extends TestCase
             }
 
             if (str_starts_with($path, '/invoices/')) {
-                return Http::response(['invoice' => ['id' => 'inv-1', 'client_id' => 9, 'amount_due' => $this->amountDue], 'payments' => $this->payments]);
+                $invoice = ['id' => 'inv-1', 'client_id' => 9, 'amount_due' => $this->amountDue, 'matter_id' => 1949408];
+
+                if ($this->lawcusHasMatterUuid) {
+                    $invoice['matter_uuid'] = self::MATTER_UUID;
+                }
+
+                return Http::response(['invoice' => $invoice, 'payments' => $this->payments]);
             }
 
             if ($path === '/accounts/transactions') {
                 $this->posts++;
                 $payment = $request['payments'][0];
+                $this->posted[] = $payment;
 
                 if (in_array($this->postBehavior, ['ok', 'timeout-but-recorded'], true)) {
-                    $this->payments[] = ['note' => $payment['note'], 'amount' => $payment['amount']];
+                    // Like Lawcus: the matter sticks only through destination_item_id/type.
+                    $onMatter = ($payment['destination_item_type'] ?? null) === 'MATTER' && ! $this->lawcusDropsMatter;
+                    $this->payments[] = [
+                        'id'                  => 'pay-'.count($this->payments),
+                        'note'                => $payment['note'],
+                        'amount'              => $payment['amount'],
+                        'credit'              => number_format((float) $payment['amount'], 2, '.', ''),
+                        'matter_id'           => $onMatter ? $payment['matter_id'] : null,
+                        'destination_item_id' => $onMatter ? $payment['destination_item_id'] : null,
+                    ];
                     $this->amountDue  = number_format((float) $this->amountDue - (float) $payment['amount'], 2, '.', '');
                 }
 
@@ -277,6 +301,73 @@ class LawcusRecordPaymentAlertTest extends TestCase
 
             return str_contains($html, '$1,000.00') && ! str_contains($html, '1,035');
         });
+    }
+
+    public function test_a_trust_payment_is_put_on_the_matter_the_way_lawcus_links_it(): void
+    {
+        $this->invoice->forceFill(['fund_type' => 'TRUST'])->save();
+        $this->report = 'missing';
+
+        $this->assertTrue($this->sync());
+
+        $this->assertSame(self::MATTER_UUID, $this->posted[0]['destination_item_id']);
+        $this->assertSame('MATTER', $this->posted[0]['destination_item_type']);
+        $this->assertSame(1949408, $this->posted[0]['matter_id']);
+        $this->assertSame('acct-trust', $this->posted[0]['destination_id']);
+        $this->assertSame('SYNCED', $this->invoice->fresh()->pms_sync_status);
+        Mail::assertNothingSent();
+    }
+
+    public function test_an_operating_payment_is_not_put_on_a_matter(): void
+    {
+        $this->assertTrue($this->sync());
+
+        $this->assertNull($this->posted[0]['destination_item_id']);
+        $this->assertNull($this->posted[0]['destination_item_type']);
+    }
+
+    public function test_a_trust_payment_lawcus_saves_without_its_matter_fails_and_asks_to_assign_it(): void
+    {
+        $this->invoice->forceFill(['fund_type' => 'TRUST'])->save();
+        $this->report            = 'missing';
+        $this->lawcusDropsMatter = true;
+
+        $this->assertFalse($this->sync());
+
+        $this->assertSame('FAILED', $this->invoice->fresh()->pms_sync_status);
+        // Recording it again would deposit it twice: no "record it" alert.
+        Mail::assertNotSent(LawcusRecordPaymentNeededMail::class);
+        $this->assertDatabaseHas('audit_logs', ['event_type' => 'LAWCUS_TRUST_MATTER_ALERT_SENT']);
+        $this->assertDatabaseHas('audit_logs', ['event_type' => 'PMS_PAYMENT_RECORD_FAILED']);
+    }
+
+    public function test_an_earlier_trust_payment_without_its_matter_is_flagged_once_on_retry(): void
+    {
+        // RR Law, 2026-11-29: recorded before the fix, on the client's trust with no matter.
+        $this->invoice->forceFill(['fund_type' => 'TRUST'])->save();
+        $this->report            = 'missing';
+        $this->amountDue         = '0.00';
+        $this->payments          = [['id' => 'pay-old', 'note' => 'Payment Middleware NMI txn txn-1', 'credit' => '100.00', 'matter_id' => null, 'destination_item_id' => null]];
+
+        $this->assertFalse($this->sync());
+        $this->assertFalse($this->sync());
+
+        $this->assertSame(0, $this->posts, 'never recorded again');
+        $this->assertSame(1, \Modules\Audit\Models\AuditLog::query()->where('event_type', 'LAWCUS_TRUST_MATTER_ALERT_SENT')->count());
+    }
+
+    public function test_a_trust_request_without_a_matter_uuid_is_not_recorded(): void
+    {
+        $this->invoice->forceFill([
+            'fund_type'   => 'TRUST',
+            'raw_payload' => ['invoice' => ['data' => ['id' => 'inv-1', 'client_id' => 9]]],
+        ])->save();
+        $this->lawcusHasMatterUuid = false;
+
+        $this->assertFalse($this->sync());
+
+        $this->assertSame(0, $this->posts);
+        Mail::assertSent(LawcusRecordPaymentNeededMail::class, 1);
     }
 
     public function test_a_missing_connection_is_alerted(): void
