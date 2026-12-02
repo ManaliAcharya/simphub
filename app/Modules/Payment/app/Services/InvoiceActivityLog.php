@@ -208,11 +208,11 @@ class InvoiceActivityLog
         $step = match ($event) {
             'CHECKOUT_PAGE_OPENED'             => null,
             'CHECKOUT_LOAD_FAILED'             => ['Page could not load'.self::suffix($payload['message'] ?? null), 'danger'],
-            'CHECKOUT_PAYMENT_FORM_UNAVAILABLE' => ['Payment form could not load', 'danger'],
-            // Paya's own hosted bank form wasn't issued (usually PAYA_DEVELOPER_ID isn't set). The
-            // page then shows SimpHub's bank details form, which is the normal ACH form, so the
-            // customer could still pay and there is nothing to report.
-            'PAYA_FORM_UNAVAILABLE'            => null,
+            // PAYA_FORM_UNAVAILABLE is no longer written when Paya's hosted form isn't set up
+            // (the page uses SimpHub's bank form without asking). Rows already written stay
+            // shown as they always were, so a merchant's history never loses entries.
+            'CHECKOUT_PAYMENT_FORM_UNAVAILABLE',
+            'PAYA_FORM_UNAVAILABLE'            => ['Payment form could not load', 'danger'],
             'CHECKOUT_CASH_OPTION_SELECTED'    => ['Chose to pay by cash or check', null],
             'CHECKOUT_SUBMIT_CLICKED',
             'PAYMENT_SUBMITTED'                => ['Submitted a payment', null],

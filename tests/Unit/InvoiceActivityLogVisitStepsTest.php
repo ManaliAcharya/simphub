@@ -6,9 +6,9 @@ use Modules\Payment\Services\InvoiceActivityLog;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Invoice #01790 (RR Law, 2026-12-01): every ACH visit showed a red "Payment form could not
- * load" because Paya's hosted form isn't set up, though the customer got SimpHub's own bank
- * form and could pay. Only a real form failure may show that line.
+ * Invoice #01790 (RR Law, 2026-12-01): every ACH visit logged "Payment form could not load"
+ * because Paya's hosted form isn't set up. That row is no longer written (see
+ * PayaHostedFormFlagTest), but rows already written keep showing: history never drops entries.
  */
 class InvoiceActivityLogVisitStepsTest extends TestCase
 {
@@ -27,7 +27,7 @@ class InvoiceActivityLogVisitStepsTest extends TestCase
         return $visit;
     }
 
-    public function test_paya_hosted_form_not_set_up_is_not_reported_as_a_failure(): void
+    public function test_paya_form_rows_already_written_still_show_as_before(): void
     {
         $visit = $this->visit([
             ['CHECKOUT_PAGE_OPENED', []],
@@ -35,8 +35,8 @@ class InvoiceActivityLogVisitStepsTest extends TestCase
             ['CHECKOUT_CASH_OPTION_SELECTED', []],
         ]);
 
-        $this->assertSame(['Chose to pay by cash or check'], $visit['steps']);
-        $this->assertSame('neutral', $visit['tone']);
+        $this->assertSame(['Payment form could not load', 'Chose to pay by cash or check'], $visit['steps']);
+        $this->assertSame('danger', $visit['tone']);
     }
 
     public function test_a_card_form_that_failed_to_load_is_still_reported(): void
@@ -84,6 +84,7 @@ class InvoiceActivityLogVisitStepsTest extends TestCase
         ]);
 
         $this->assertSame([
+            'Payment form could not load',
             'Submitted a payment',
             'Payment failed: Payment could not be processed. Please try again or contact the firm.',
         ], $visit['steps']);
