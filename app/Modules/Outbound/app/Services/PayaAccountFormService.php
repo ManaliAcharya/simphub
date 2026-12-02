@@ -7,6 +7,15 @@ use RuntimeException;
 class PayaAccountFormService
 {
     /**
+     * Whether Paya's hosted bank form is set up. When it isn't, the payment page uses
+     * SimpHub's own bank details form and never asks for a hosted form URL.
+     */
+    public static function isConfigured(): bool
+    {
+        return trim((string) (config('services.paya.developer_id') ?: env('PAYA_DEVELOPER_ID', ''))) !== '';
+    }
+
+    /**
      * Generate a signed Paya AccountForm URL for embedding as an iframe.
      *
      * Required env vars:
@@ -20,7 +29,7 @@ class PayaAccountFormService
      */
     public function generateUrl(array $midCredentials = [], array $invoiceMeta = []): string
     {
-        $developerId  = env('PAYA_DEVELOPER_ID', '');
+        $developerId  = (string) (config('services.paya.developer_id') ?: env('PAYA_DEVELOPER_ID', ''));
         $userHashKey  = env('PAYA_USER_HASH_KEY', '');
         $locationId   = env('PAYA_LOCATION_ID', '');
         $baseUrl      = env('PAYA_ACCOUNTFORM_URL', 'https://api.sandbox.payaconnect.com/v2/accountform');

@@ -369,12 +369,18 @@
             tokenizeButton: document.getElementById('tokenize-button'),
         };
 
-        async function loadPayaAccountForm() {
+        async function loadPayaAccountForm(hostedFormEnabled) {
             // Default: show the custom bank entry form and enable the submit button
             if (els.payaCustomForm) els.payaCustomForm.style.display = 'block';
             if (els.payaIframeWrap) els.payaIframeWrap.style.display = 'none';
             els.submitButton.disabled = false;
             els.submitStatus.textContent = 'Enter your bank details and click Submit payment.';
+
+            // Paya's hosted form isn't set up: SimpHub's bank form is the form, nothing to fetch.
+            if (!hostedFormEnabled) {
+                track('payment_form_ready', { gateway: 'paya', mode: 'bank_form' });
+                return;
+            }
 
             // Try to load Paya-hosted AccountForm — only available when PAYA_DEVELOPER_ID is set
             try {
@@ -1168,7 +1174,7 @@
                 if (els.payaAchPanel) els.payaAchPanel.classList.remove('hidden');
                 els.submitButton.disabled = true;
                 els.submitStatus.textContent = 'Complete the bank details form above to continue.';
-                loadPayaAccountForm();
+                loadPayaAccountForm(option.hosted_fields.metadata && option.hosted_fields.metadata.hosted_form === true);
                 return;
             }
 

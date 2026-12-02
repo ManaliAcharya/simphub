@@ -30,7 +30,7 @@ class InvoiceActivityLog
 
     /** Internal rows that mean nothing to a merchant, or repeat another entry. */
     private const HIDDEN_EVENTS = [
-        'ROUTING_DECISION_MADE', 'GATEWAY_CALL_STARTED', 'GATEWAY_CALL_COMPLETED', 'GATEWAY_CALL_ERROR',
+        'ROUTING_DECISION_MADE', 'GATEWAY_CALL_STARTED', 'GATEWAY_CALL_COMPLETED',
         'CLIO_BILL_DEBUG', 'AdvancedMD_DEBUG', 'CLIO_BILL_MARK_SENT_SKIPPED', 'PMS_FEE_MARKED_FIXED',
     ];
 
@@ -107,6 +107,13 @@ class InvoiceActivityLog
 
             $entry = $this->describe($row->event_type, $payload);
 
+            // A customer retrying hits the same gateway problem again; say it once.
+            $previous = $entries === [] ? null : $entries[count($entries) - 1];
+            if ($entry !== null && $row->event_type === 'GATEWAY_CALL_ERROR'
+                && empty($previous['visit']) && ($previous['title'] ?? null) === $entry['title']) {
+                continue;
+            }
+
             if ($entry !== null) {
                 $entries[] = $entry + ['at' => $at, 'who' => self::ACTORS[$row->actor_type] ?? null];
             }
@@ -157,6 +164,7 @@ class InvoiceActivityLog
 
             'PAYMENT_DECLINED'            => ['title' => 'Payment declined', 'detail' => self::short($payload['message'] ?? null), 'tone' => 'danger'],
             'GATEWAY_MISCONFIGURED'       => ['title' => 'Customer could not pay: no payment method is set up for this invoice', 'tone' => 'danger'],
+            'GATEWAY_CALL_ERROR'          => self::gatewayError($payload),
             'PAYMENT_APPROVED'            => ['title' => 'Payment approved', 'detail' => $txnText ?? null, 'tone' => 'success'],
             'ACH_PAYMENT_SETTLED'         => ['title' => 'Bank payment settled', 'tone' => 'success'],
             'ACH_PAYMENT_RETURNED'        => ['title' => 'Bank payment returned', 'detail' => self::short($payload['return_reason'] ?? null), 'tone' => 'danger'],
@@ -200,6 +208,9 @@ class InvoiceActivityLog
         $step = match ($event) {
             'CHECKOUT_PAGE_OPENED'             => null,
             'CHECKOUT_LOAD_FAILED'             => ['Page could not load'.self::suffix($payload['message'] ?? null), 'danger'],
+            // PAYA_FORM_UNAVAILABLE is no longer written when Paya's hosted form isn't set up
+            // (the page uses SimpHub's bank form without asking). Rows already written stay
+            // shown as they always were, so a merchant's history never loses entries.
             'CHECKOUT_PAYMENT_FORM_UNAVAILABLE',
             'PAYA_FORM_UNAVAILABLE'            => ['Payment form could not load', 'danger'],
             'CHECKOUT_CASH_OPTION_SELECTED'    => ['Chose to pay by cash or check', null],
@@ -322,6 +333,32 @@ class InvoiceActivityLog
         }
 
         return count((array) ($payload['failed_emails'] ?? [])) < count((array) ($payload['attempted_emails'] ?? []));
+    }
+
+    /**
+     * Gateway errors the merchant can fix themselves. Any other raw gateway error stays
+     * hidden: it can name keys or endpoints, and the failed payment is shown anyway.
+     */
+    private static function gatewayError(array $payload): ?array
+    {
+        $message = (string) ($payload['message'] ?? '');
+        $gateway = match (strtolower((string) ($payload['gateway'] ?? ''))) {
+            'paya'     => 'Paya',
+            'fluidpay' => 'FluidPay',
+            'nmi'      => 'NMI',
+            ''         => 'The payment gateway',
+            default    => ucfirst((string) $payload['gateway']),
+        };
+
+        if (preg_match('/not authenticated|authentication failed|invalid (user|username|credentials|login)/i', $message)) {
+            return [
+                'title'  => "{$gateway} rejected the firm's login, so the payment could not go through",
+                'detail' => "Check the {$gateway} credentials under Gateway Credentials. {$gateway} needs its API (web service) login, not the website login.",
+                'tone'   => 'danger',
+            ];
+        }
+
+        return null;
     }
 
     private static function number(array $payload): string

@@ -60,6 +60,12 @@ class PaymentSessionController extends Controller
             ->where('hosted_url_token', $session)
             ->firstOrFail();
 
+        // No hosted form set up: the page uses SimpHub's bank form. Not a failure, so not logged.
+        // (Current pages don't ask at all; this covers a page opened before that change.)
+        if (! PayaAccountFormService::isConfigured()) {
+            return response()->json(['url' => null]);
+        }
+
         if (! in_array($paymentSession->status, ['PENDING', 'AWAITING_PAYMENT', 'FAILED'], true)) {
             return $this->payaFormUnavailable($paymentSession, 'Payment session is not in a payable state.');
         }

@@ -199,6 +199,8 @@ return [
     'paya' => [
         'status_wsdl'   => env('PAYA_STATUS_WSDL'),
         'status_method' => env('PAYA_STATUS_METHOD'),
+        // Paya's hosted bank form (AccountForm). Unset = the payment page uses SimpHub's own bank form.
+        'developer_id'  => env('PAYA_DEVELOPER_ID'),
     ],
 
     'payment' => [
