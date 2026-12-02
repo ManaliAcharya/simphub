@@ -99,6 +99,9 @@ class PayaAdapter implements GatewayAdapterInterface
                 'mid'            => $mid,
                 'mode'           => $mode,
                 'payment_method' => 'ACH',
+                // False: the page shows SimpHub's bank form straight away, without asking for
+                // Paya's hosted form (which would only fail and log a false "could not load").
+                'hosted_form'    => \Modules\Outbound\Services\PayaAccountFormService::isConfigured(),
             ],
         );
     }
