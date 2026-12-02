@@ -3,7 +3,12 @@
 namespace Modules\Inbound\Providers;
 
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Mail\Events\MessageSending;
+use Illuminate\Support\Facades\Event;
+use Modules\Inbound\Services\JobTreadTestMailGuard;
 use Modules\Inbound\Jobs\PollAdvancedMdChargesJob;
+use Modules\Inbound\Jobs\PollJobTreadInvoicesJob;
+use Modules\Inbound\Services\Connectors\JobTreadConnector;
 use Modules\Inbound\Jobs\PollLawcusInvoicesJob;
 use Modules\Inbound\Jobs\PollWaveInvoicesJob;
 use Modules\Inbound\Jobs\RenewClioWebhooksJob;
@@ -57,6 +62,7 @@ class InboundServiceProvider extends ModuleServiceProvider
                 $app->make(LawcusConnector::class),
                 $app->make(WaveConnector::class),
                 $app->make(ZohoCrmConnector::class),
+                $app->make(JobTreadConnector::class),
             ]);
         });
     }
@@ -69,6 +75,9 @@ class InboundServiceProvider extends ModuleServiceProvider
     public function boot(): void
     {
         parent::boot();
+
+        // JobTread live-account testing: only JobTreadTestMailGuard::ALLOWED is ever emailed.
+        Event::listen(MessageSending::class, [JobTreadTestMailGuard::class, 'filter']);
 
         $this->app->booted(function () {
             $schedule = $this->app->make(Schedule::class);
@@ -87,6 +96,11 @@ class InboundServiceProvider extends ModuleServiceProvider
             // Trust Request links go out 2 minutes after they're picked up (runs in the
             // scheduler itself, so the wait holds with a sync queue too).
             $schedule->command('trust-links:send-due')->everyMinute()
+                ->withoutOverlapping()
+                ->onOneServer();
+
+            // Backstop for JobTread's unsigned webhooks; also keeps grant keys in use.
+            $schedule->job(PollJobTreadInvoicesJob::class)->everyFiveMinutes()
                 ->withoutOverlapping()
                 ->onOneServer();
 
