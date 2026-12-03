@@ -29,19 +29,15 @@ class PayaCredentialTestTest extends TestCase
         $this->assertStringContainsString('gateway (web service) login', $checks[0]['message']);
     }
 
-    public function test_accepted_credentials_pass_and_the_terminal_type_is_checked(): void
+    public function test_accepted_credentials_give_one_green_result_and_no_warnings(): void
     {
-        $svc = app(PayaSandboxChargeService::class);
+        $checks = app(PayaSandboxChargeService::class)->interpretTerminalSettings(
+            '<TERMINAL_SETTINGS><TERMINAL_ID>1886</TERMINAL_ID><SEC_CODE>PPD</SEC_CODE></TERMINAL_SETTINGS>',
+            'Paya live',
+        );
 
-        $ok = $svc->interpretTerminalSettings('<TERMINAL_SETTINGS><TERMINAL_ID>1886</TERMINAL_ID></TERMINAL_SETTINGS>', 'Paya live');
-        $this->assertSame([['label' => 'Login', 'status' => 'pass']], array_map(fn ($c) => array_intersect_key($c, ['label' => 1, 'status' => 1]), $ok));
-
-        $ppd = $svc->interpretTerminalSettings('<TERMINAL_SETTINGS><SEC_CODE>PPD</SEC_CODE></TERMINAL_SETTINGS>', 'Paya live');
-        $this->assertSame('warn', $ppd[1]['status']);
-        $this->assertStringContainsString('WEB', $ppd[1]['message']);
-
-        $web = $svc->interpretTerminalSettings('<TERMINAL_SETTINGS><SEC_CODE>WEB</SEC_CODE></TERMINAL_SETTINGS>', 'Paya live');
-        $this->assertSame('pass', $web[1]['status']);
+        $this->assertCount(1, $checks);
+        $this->assertSame(['Login', 'pass'], [$checks[0]['label'], $checks[0]['status']]);
     }
 
     public function test_missing_fields_fail_without_calling_paya(): void

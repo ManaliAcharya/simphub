@@ -160,16 +160,7 @@ class PayaSandboxChargeService
             return [['label' => 'Login', 'status' => 'fail', 'message' => "Rejected by {$where}: ".($message !== '' ? $message : 'no reason given').'.'.$hint]];
         }
 
-        $checks = [['label' => 'Login', 'status' => 'pass', 'message' => "Accepted by {$where}. The username, password and Terminal ID work together. No payment was made."]];
-
-        $sec = strtoupper(trim((string) ($parsed->xpath('//SEC_CODE')[0] ?? '')));
-        if ($sec !== '') {
-            $checks[] = $sec === 'WEB'
-                ? ['label' => 'Terminal type', 'status' => 'pass', 'message' => 'WEB: right for payments customers authorize on the payment page.']
-                : ['label' => 'Terminal type', 'status' => 'warn', 'message' => "{$sec}: customers authorize ACH online on the payment page, which normally needs a WEB terminal. Confirm with Paya."];
-        }
-
-        return $checks;
+        return [['label' => 'Login', 'status' => 'pass', 'message' => "Accepted by {$where}. The username, password and Terminal ID work together. No payment was made."]];
     }
 
     private function parseChargeResponse(string $rawXml, string $identifier): array
