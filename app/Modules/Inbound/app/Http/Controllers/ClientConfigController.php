@@ -883,6 +883,50 @@ class ClientConfigController extends Controller
         );
     }
 
+    /**
+     * "Test credentials" for Paya (ACH). fund_type TRUST tests the IOLTA set. Tests what is
+     * typed, falling back to the saved value for any field left blank. Read-only: asks Paya for
+     * the terminal's settings; nothing is saved and no check is processed.
+     */
+    public function testPayaCredentials(Request $request, string $pmsClientId): JsonResponse
+    {
+        $request->validate([
+            'fund_type'   => ['nullable', 'string', Rule::in(['OPERATING', 'TRUST'])],
+            'environment' => ['nullable', 'string', Rule::in(['sandbox', 'production'])],
+            'username'    => ['nullable', 'string', 'max:255'],
+            'password'    => ['nullable', 'string', 'max:255'],
+            'terminal_id' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        $client = Client::query()->where('pms_client_id', $pmsClientId)->firstOrFail();
+        $saved  = $client->gatewayCredentialsFor('paya', $request->input('fund_type'));
+
+        $credentials = [
+            // The Environment dropdown may have been changed but not saved yet: test against it.
+            'environment' => $request->input('environment') ?: (((array) $client->gateway_credentials)['environment'] ?? 'sandbox'),
+        ];
+
+        foreach (['username', 'password', 'terminal_id'] as $key) {
+            $credentials[$key] = trim((string) $request->input($key)) ?: (string) ($saved[$key] ?? '');
+        }
+
+        if (! empty($saved['namespace'])) {
+            $credentials['namespace'] = $saved['namespace'];
+        }
+
+        $checks = app(\Modules\Outbound\Services\PayaSandboxChargeService::class)->testCredentials($credentials);
+
+        \Log::info('Paya credential test', [
+            'pms_client_id' => $pmsClientId,
+            'fund_type'     => $request->input('fund_type') ?: 'OPERATING',
+            'environment'   => $credentials['environment'],
+            'username'      => $credentials['username'],
+            'result'        => array_column($checks, 'status'),
+        ]);
+
+        return response()->json(['checks' => $checks]);
+    }
+
     public function saveMidRoutes(Request $request, string $pmsClientId): RedirectResponse
     {
         $client = Client::query()->where('pms_client_id', $pmsClientId)->firstOrFail();

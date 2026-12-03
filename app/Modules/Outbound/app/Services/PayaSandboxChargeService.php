@@ -99,6 +99,79 @@ class PayaSandboxChargeService
         );
     }
 
+    /**
+     * Read-only check for the "Test credentials" button: asks Paya for the terminal's settings
+     * (the call every ACH payment makes first) with these credentials. No check is processed
+     * and no money moves. Returns one entry per check: ['label', 'status' => pass|warn|fail, 'message'].
+     */
+    public function testCredentials(array $credentials): array
+    {
+        $missing = array_values(array_filter(
+            ['username' => 'Username', 'password' => 'Password', 'terminal_id' => 'Terminal ID'],
+            fn (string $label, string $key) => trim((string) ($credentials[$key] ?? '')) === '',
+            ARRAY_FILTER_USE_BOTH,
+        ));
+
+        if ($missing !== []) {
+            return [['label' => 'Credentials', 'status' => 'fail', 'message' => 'Missing: '.implode(', ', $missing).'. Enter them, or save them first.']];
+        }
+
+        $config = $this->resolveConfig($credentials);
+        $method = $config['terminal_settings_method'];
+        $where  = $config['environment'] === 'production' ? 'Paya live' : 'Paya sandbox (demo)';
+
+        if (! class_exists(SoapClient::class)) {
+            return [['label' => 'Connection', 'status' => 'fail', 'message' => 'This server cannot talk to Paya (PHP SOAP extension missing). This is a SimpHub server problem; contact support.']];
+        }
+
+        $timeout = ini_set('default_socket_timeout', '20');
+
+        try {
+            $result = $this->makeSoapClient($config)->__soapCall($method, []);
+            $xml    = (string) ($result->{$method.'Result'} ?? '');
+        } catch (\Throwable $e) {
+            \Log::warning('Paya credential test: call failed', ['environment' => $config['environment'], 'error' => $e->getMessage()]);
+
+            return [['label' => 'Connection', 'status' => 'fail', 'message' => "Could not get an answer from {$where}: ".mb_substr($e->getMessage(), 0, 200)]];
+        } finally {
+            if ($timeout !== false) {
+                ini_set('default_socket_timeout', $timeout);
+            }
+        }
+
+        return $this->interpretTerminalSettings($xml, $where);
+    }
+
+    /** Turns Paya's terminal-settings answer into the button's checks. */
+    public function interpretTerminalSettings(string $xml, string $where): array
+    {
+        $parsed = $xml !== '' ? @simplexml_load_string($xml) : false;
+
+        if ($parsed === false) {
+            return [['label' => 'Login', 'status' => 'fail', 'message' => "{$where} sent an empty or unreadable answer. Try again in a minute."]];
+        }
+
+        if (isset($parsed->EXCEPTION)) {
+            $message = trim((string) ($parsed->EXCEPTION->MESSAGE ?? $parsed->EXCEPTION->ERROR_MESSAGE ?? ''));
+            $hint    = stripos($message, 'not authenticated') !== false
+                ? ' Paya does not accept this username and password. They must be the gateway (web service) login Paya has set up for this merchant.'
+                : '';
+
+            return [['label' => 'Login', 'status' => 'fail', 'message' => "Rejected by {$where}: ".($message !== '' ? $message : 'no reason given').'.'.$hint]];
+        }
+
+        $checks = [['label' => 'Login', 'status' => 'pass', 'message' => "Accepted by {$where}. The username, password and Terminal ID work together. No payment was made."]];
+
+        $sec = strtoupper(trim((string) ($parsed->xpath('//SEC_CODE')[0] ?? '')));
+        if ($sec !== '') {
+            $checks[] = $sec === 'WEB'
+                ? ['label' => 'Terminal type', 'status' => 'pass', 'message' => 'WEB: right for payments customers authorize on the payment page.']
+                : ['label' => 'Terminal type', 'status' => 'warn', 'message' => "{$sec}: customers authorize ACH online on the payment page, which normally needs a WEB terminal. Confirm with Paya."];
+        }
+
+        return $checks;
+    }
+
     private function parseChargeResponse(string $rawXml, string $identifier): array
     {
         if ($rawXml === '') {

@@ -1834,12 +1834,12 @@
                                                                         'paya' => [
                                                                             [
                                                                                 'key' => 'username',
-                                                                                'label' => 'Vault Username',
+                                                                                'label' => 'Paya Gateway Username',
                                                                                 'type' => 'text',
                                                                             ],
                                                                             [
                                                                                 'key' => 'password',
-                                                                                'label' => 'Vault Password',
+                                                                                'label' => 'Paya Gateway Password',
                                                                                 'type' => 'password',
                                                                             ],
                                                                             [
