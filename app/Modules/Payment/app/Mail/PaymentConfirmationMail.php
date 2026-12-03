@@ -19,6 +19,11 @@ class PaymentConfirmationMail extends Mailable
     use Queueable;
     use SerializesModels;
 
+    /** ACH wording shared by this email and the checkout confirmation screen, so they match. */
+    public const ACH_SUBTITLE = 'Your bank transfer was submitted successfully.';
+
+    public const ACH_NOTICE = 'The payment will be withdrawn from your bank account within 1–3 business days. No further action is needed. Please keep this receipt for your records.';
+
     public function __construct(
         public Transaction $transaction,
         public Invoice $invoice,
@@ -73,6 +78,10 @@ class PaymentConfirmationMail extends Mailable
         $paidDate      = $transaction->created_at
             ? $transaction->created_at->format('m/d/Y')
             : now()->format('m/d/Y');
+        $isAch         = strtolower((string) $transaction->gateway) === 'paya'
+            || strtoupper((string) $transaction->paymentSession?->payment_method) === 'ACH';
+        $achSubtitle   = $isAch ? self::ACH_SUBTITLE : null;
+        $achNotice     = $isAch ? self::ACH_NOTICE : null;
 
         return new Content(
             view: 'payment::emails.payment-confirmation',
@@ -81,7 +90,7 @@ class PaymentConfirmationMail extends Mailable
                 'customerName', 'invoiceRef', 'currency',
                 'invoiceAmount', 'feeAmount', 'feeCents', 'totalAmount',
                 'paymentMethod', 'authorizationId', 'paidDate',
-                'coveredInvoices', 'paidAmount',
+                'coveredInvoices', 'paidAmount', 'achSubtitle', 'achNotice',
             ),
         );
     }

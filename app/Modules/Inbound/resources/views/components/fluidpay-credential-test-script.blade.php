@@ -9,7 +9,11 @@
        data-env-input       (Gateway Credentials) id of the Environment select
      The server checks the private key and processor access (blank fields fall back to the
      saved keys); the public key is then checked here by loading FluidPay's card form with it.
-     Nothing is saved. --}}
+     Nothing is saved.
+
+     Paya buttons (class="paya-test-creds") use the same results box, with data-user-input,
+     data-password-input, data-terminal-input, data-fund-type and data-env-input; the server
+     asks Paya for the terminal's settings (no payment). --}}
 @once
 <script>
     (function() {
@@ -100,8 +104,9 @@
         }
 
         document.addEventListener('click', function(event) {
-            var button = event.target.closest('.fluidpay-test-creds');
+            var button = event.target.closest('.fluidpay-test-creds, .paya-test-creds');
             if (!button) return;
+            var isPaya = button.classList.contains('paya-test-creds');
 
             var d = button.dataset;
             var box = document.getElementById(d.result);
@@ -114,8 +119,23 @@
 
             box.innerHTML = '';
             box.style.display = 'block';
-            box.appendChild(row({ status: 'info', label: 'Testing', message: 'Checking with FluidPay…' }));
+            box.appendChild(row({ status: 'info', label: 'Testing', message: isPaya ? 'Checking with Paya…' : 'Checking with FluidPay…' }));
             button.disabled = true;
+
+            var payload = isPaya ? {
+                fund_type: d.fundType || null,
+                environment: val(d.envInput) || null,
+                username: val(d.userInput),
+                password: val(d.passwordInput),
+                terminal_id: val(d.terminalInput),
+            } : {
+                route_type: d.routeType || null,
+                fund_type: d.fundType || null,
+                mid_identifier: val(d.midInput),
+                environment: val(d.envInput) || null,
+                api_key: val(d.apiInput),
+                public_key: val(d.publicInput),
+            };
 
             fetch(d.testUrl, {
                     method: 'POST',
@@ -124,14 +144,7 @@
                         'Content-Type': 'application/json',
                         'X-CSRF-TOKEN': csrf ? csrf.value : '',
                     },
-                    body: JSON.stringify({
-                        route_type: d.routeType || null,
-                        fund_type: d.fundType || null,
-                        mid_identifier: val(d.midInput),
-                        environment: val(d.envInput) || null,
-                        api_key: val(d.apiInput),
-                        public_key: val(d.publicInput),
-                    }),
+                    body: JSON.stringify(payload),
                 })
                 .then(function(r) {
                     return r.json().then(function(data) {

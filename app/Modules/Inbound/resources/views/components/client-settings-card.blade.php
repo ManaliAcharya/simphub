@@ -140,8 +140,8 @@
                         ['key' => 'public_key',  'label' => 'Public Key',    'type' => 'text'],
                     ],
                     'paya' => [
-                        ['key' => 'username',    'label' => 'Vault Username','type' => 'text'],
-                        ['key' => 'password',    'label' => 'Vault Password','type' => 'password'],
+                        ['key' => 'username',    'label' => 'Paya Gateway Username','type' => 'text'],
+                        ['key' => 'password',    'label' => 'Paya Gateway Password','type' => 'password'],
                         ['key' => 'terminal_id', 'label' => 'Terminal ID',   'type' => 'text'],
                     ],
                     'nmi' => [
@@ -253,6 +253,17 @@
                                             style="font-size:12px;padding:5px 12px;">
                                         Test credentials
                                     </button>
+                                @elseif($gw === 'paya')
+                                    <button type="button" class="button paya-test-creds"
+                                            data-test-url="{{ route('inbound.clients.paya-test-credentials', $client->pms_client_id) }}"
+                                            data-user-input="csc-cred-paya-username"
+                                            data-password-input="csc-cred-paya-password"
+                                            data-terminal-input="csc-cred-paya-terminal_id"
+                                            data-env-input="csc-gw-env"
+                                            data-result="csc-cred-test-result-paya"
+                                            style="font-size:12px;padding:5px 12px;">
+                                        Test credentials
+                                    </button>
                                 @endif
                             </div>
                             <div style="display:grid;gap:8px;">
@@ -312,8 +323,8 @@
                                     @endif
                                 </div>
                                 @endforeach
-                                @if($gw === 'fluidpay')
-                                    <div id="csc-cred-test-result-fluidpay" role="status" aria-live="polite" style="display:none;"></div>
+                                @if(in_array($gw, ['fluidpay', 'paya'], true))
+                                    <div id="csc-cred-test-result-{{ $gw }}" role="status" aria-live="polite" style="display:none;"></div>
                                 @endif
                             </div>
                         </div>
@@ -339,6 +350,18 @@
                                             data-mid-input="csc-trust-fluidpay-mid_identifier"
                                             data-env-input="csc-gw-env"
                                             data-result="csc-trust-test-result-fluidpay"
+                                            style="font-size:12px;padding:5px 12px;">
+                                        Test credentials
+                                    </button>
+                                @elseif($gw === 'paya')
+                                    <button type="button" class="button paya-test-creds"
+                                            data-test-url="{{ route('inbound.clients.paya-test-credentials', $client->pms_client_id) }}"
+                                            data-fund-type="TRUST"
+                                            data-user-input="csc-trust-paya-username"
+                                            data-password-input="csc-trust-paya-password"
+                                            data-terminal-input="csc-trust-paya-terminal_id"
+                                            data-env-input="csc-gw-env"
+                                            data-result="csc-trust-test-result-paya"
                                             style="font-size:12px;padding:5px 12px;">
                                         Test credentials
                                     </button>
@@ -386,8 +409,8 @@
                                     @endif
                                 </div>
                                 @endforeach
-                                @if($gw === 'fluidpay')
-                                    <div id="csc-trust-test-result-fluidpay" role="status" aria-live="polite" style="display:none;"></div>
+                                @if(in_array($gw, ['fluidpay', 'paya'], true))
+                                    <div id="csc-trust-test-result-{{ $gw }}" role="status" aria-live="polite" style="display:none;"></div>
                                 @endif
                             </div>
                         </div>
@@ -397,8 +420,10 @@
                     @endif
                     <button type="submit" class="button primary" style="font-size:12px;padding:7px 16px;margin-top:14px;">Save credentials</button>
                 </form>
-                @if(in_array('fluidpay', $activeGateways, true))
+                @if(array_intersect(['fluidpay', 'paya'], $activeGateways))
                     @include('inbound::components.fluidpay-credential-test-script')
+                @endif
+                @if(in_array('fluidpay', $activeGateways, true))
                     @include('inbound::components.fluidpay-mid-select-script', ['client' => $client])
                 @endif
             </div>

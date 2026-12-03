@@ -22,7 +22,16 @@
 
             <h2 style="color: #14213d; margin: 0 0 16px; font-size: 20px;">{{ !empty($isRetainer) ? 'Retainer deposit request' : 'Invoice ready for payment' }}</h2>
 
-            @if(!empty($customerName))
+            @php
+                // The firm's own header usually greets the customer ("Hello {customer_name},"):
+                // then ours would say hello twice.
+                $headerText    = trim((string) ($bodyHeader ?? ''));
+                $headerGreets  = $headerText !== '' && (
+                    (! empty($customerName) && mb_stripos($headerText, (string) $customerName) !== false)
+                    || preg_match('/^(hello|hi|hey|dear|good\s+(morning|afternoon|evening))\b/i', $headerText)
+                );
+            @endphp
+            @if(!empty($customerName) && ! $headerGreets)
             <p style="margin: 0 0 16px;">Hello <strong>{{ $customerName }}</strong>,</p>
             @endif
 
