@@ -20,9 +20,12 @@
     <div style="padding:28px 32px 32px;">
 
         {{-- Amount heading --}}
-        <h1 style="margin:0 0 24px;font-size:26px;font-weight:700;color:#111827;line-height:1.2;">
+        <h1 style="margin:0 0 {{ !empty($achSubtitle) ? '8px' : '24px' }};font-size:26px;font-weight:700;color:#111827;line-height:1.2;">
             You paid {{ $currency }} {{ $paidAmount }}
         </h1>
+        @if(!empty($achSubtitle))
+        <p style="margin:0 0 24px;font-size:15px;color:#15803d;">&#10003; {{ $achSubtitle }}</p>
+        @endif
 
         <hr style="border:none;border-top:1px solid #e5e7eb;margin:0 0 20px;">
 
@@ -78,6 +81,12 @@
             </tr>
             @endif
         </table>
+
+        @if(!empty($achNotice))
+        <div style="margin:20px 0 0;padding:12px 14px;border-radius:8px;background:#f0fdf4;border:1px solid #bbf7d0;font-size:13px;line-height:1.55;color:#166534;">
+            {{ $achNotice }}
+        </div>
+        @endif
 
         {{-- Contact notice --}}
         <hr style="border:none;border-top:1px solid #e5e7eb;margin:24px 0 18px;">

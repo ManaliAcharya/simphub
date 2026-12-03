@@ -238,9 +238,9 @@
                 {{-- Amount breakdown --}}
                 <div id="conf-breakdown" style="display:none;background:rgba(16,33,58,.04);border-radius:14px;padding:14px 16px;margin-bottom:1.25rem;text-align:left;"></div>
 
-                {{-- ACH pending notice --}}
-                <div id="conf-ach-notice" style="display:none;border-radius:12px;padding:12px 14px;margin-bottom:1.25rem;font-size:13px;line-height:1.55;text-align:left;background:rgba(245,158,11,.1);color:#92400e;">
-                    &#9432; ACH payments typically take 2–5 business days to settle. You will receive a confirmation once the payment clears.
+                {{-- ACH notice: what happens next, in the customer's words (same text as the ACH confirmation email) --}}
+                <div id="conf-ach-notice" style="display:none;border-radius:12px;padding:12px 14px;margin-bottom:1.25rem;font-size:13px;line-height:1.55;text-align:left;background:rgba(34,197,94,.1);color:#166534;">
+                    &#9432; {{ \Modules\Payment\Mail\PaymentConfirmationMail::ACH_NOTICE }}
                 </div>
 
                 {{-- Buttons --}}
@@ -540,17 +540,14 @@
             const icon = document.getElementById('conf-icon');
             const title = document.getElementById('conf-title');
             const subtitle = document.getElementById('conf-subtitle');
+            icon.style.background = 'rgba(34,197,94,.15)';
+            icon.style.color = '#15803d';
+            icon.innerHTML = '&#10003;';
             if (isAch) {
-                icon.style.background = 'rgba(245,158,11,.15)';
-                icon.style.color = '#92400e';
-                icon.innerHTML = '&#9203;';
                 title.textContent = 'Payment submitted';
-                subtitle.textContent = 'Your ACH payment is pending settlement.';
+                subtitle.textContent = @json(\Modules\Payment\Mail\PaymentConfirmationMail::ACH_SUBTITLE);
                 document.getElementById('conf-ach-notice').style.display = 'block';
             } else {
-                icon.style.background = 'rgba(34,197,94,.15)';
-                icon.style.color = '#15803d';
-                icon.innerHTML = '&#10003;';
                 title.textContent = 'Payment successful';
                 subtitle.textContent = 'Your payment has been processed.';
             }
