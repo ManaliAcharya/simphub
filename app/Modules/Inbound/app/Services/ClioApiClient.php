@@ -224,10 +224,13 @@ class ClioApiClient
      * billing_method (hourly / flat / contingency) picks the payment email template;
      * custom_field_values carries the firm's "LEDES" field (an insurer-billed matter gets no
      * payment email); require_utbms_codes (Clio's own LEDES setting) is fetched but not used
-     * for the skip; description names the matter on the PDF. Each later set drops what
-     * Clio may reject, ending with the fields that have always worked.
+     * for the skip; description names the matter on the PDF; matter_bill_recipients are the
+     * contacts nominated on the matter to get its bills, who get the payment email too.
+     * Each later set drops what Clio may reject, ending with the fields that have always
+     * worked.
      */
     private const MATTER_FIELD_SETS = [
+        'id,display_number,description,billing_method,require_utbms_codes,custom_field_values{id,field_name,field_type,value,picklist_option{id,option}},matter_bill_recipients{id,recipient{id,name,primary_email_address}}',
         'id,display_number,description,billing_method,require_utbms_codes,custom_field_values{id,field_name,field_type,value,picklist_option{id,option}}',
         'id,display_number,billing_method,custom_field_values{id,field_name,field_type,value,picklist_option{id,option}}',
         'id,display_number,billing_method,custom_field_values{id,field_name,field_type,value}',
