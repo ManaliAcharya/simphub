@@ -150,6 +150,11 @@ class SendTrustRequestLinkJob implements ShouldQueue, ShouldBeUnique
             MarkClioBillSentJob::dispatchFor($invoice);
         }
 
+        // Every send failed: the merchant hears about it once, as on a Clio bill.
+        if ($emailsSent === 0 && $recipientEmails !== [] && $invoice->pms_source === 'clio') {
+            app(\Modules\Inbound\Services\MissingRecipientAlertService::class)->alertIfNobodyReached($invoice, $session);
+        }
+
         return self::DONE;
     }
 }

@@ -7,20 +7,29 @@ use Illuminate\Support\Facades\Mail;
 use Modules\Audit\Models\AuditLog;
 use Modules\Audit\Services\AuditLogger;
 use Modules\Billing\Models\Invoice;
+use Modules\Billing\Models\PaymentSession;
 use Modules\Inbound\Models\Client;
 use Modules\Inbound\Models\EmailConfiguration;
 use Throwable;
 
 /**
- * A bill that's ready to send but whose client has no email on file would otherwise fail
- * silently. Emails the merchant once per bill — to the same address that gets their
- * "you got paid" notices — so they can add the email in their PMS and click Resend.
+ * A bill that's ready to send but reaches nobody would otherwise fail silently: no client
+ * (or, for Clio, no bill recipient) has an email on file, or every send failed. Emails the
+ * merchant once per bill — to the same address that gets their "you got paid" notices — so
+ * they can fix it in their PMS and click Resend. A bill that reached at least one person
+ * never alerts.
  */
 class MissingRecipientAlertService
 {
     public const EVENT = 'PAYMENT_LINK_NO_RECIPIENT';
 
-    public function alertOnce(Invoice $invoice, string $pmsLabel = 'Clio'): void
+    /** Nobody on the bill has an email on file. */
+    public const NO_EMAIL = 'no_email';
+
+    /** There were recipients, but every send to them failed. */
+    public const ALL_FAILED = 'all_failed';
+
+    public function alertOnce(Invoice $invoice, string $pmsLabel = 'Clio', string $reason = self::NO_EMAIL): void
     {
         $alreadyAlerted = AuditLog::query()
             ->where('event_type', self::EVENT)
@@ -50,25 +59,25 @@ class MissingRecipientAlertService
             'pms_source'     => $invoice->pms_source,
             'pms_client_id'  => $invoice->pms_client_id,
             'invoice_number' => $number,
+            'reason'         => $reason,
             'merchant_email' => $merchantMail !== '' ? $merchantMail : null,
         ]);
 
         if ($merchantMail === '') {
-            Log::warning('Bill has no client email and the merchant has no notification email — no alert sent', [
+            Log::warning('Bill reached nobody and the merchant has no notification email — no alert sent', [
                 'invoice_id'    => $invoice->id,
                 'pms_client_id' => $invoice->pms_client_id,
+                'reason'        => $reason,
             ]);
 
             return;
         }
 
-        $body = "{$what} #{$number} for {$customer} is ready to send, but {$customer} has no primary email address in {$pmsLabel}, "
-            ."so SimpHub could not email the payment link.\n\n"
-            ."To send it: add a primary email address to the contact in {$pmsLabel}, then open SimpHub's Invoice List and click Resend on {$what} #{$number}.";
+        [$subject, $body] = $this->message($invoice, $pmsLabel, $reason, $what, $number, $customer);
 
         try {
-            Mail::raw($body, function ($mail) use ($merchantMail, $what, $number) {
-                $mail->to($merchantMail)->subject("Action needed: {$what} #{$number} has no client email");
+            Mail::raw($body, function ($mail) use ($merchantMail, $subject) {
+                $mail->to($merchantMail)->subject($subject);
             });
         } catch (Throwable $e) {
             Log::error('Missing recipient alert email failed', [
@@ -76,5 +85,58 @@ class MissingRecipientAlertService
                 'error'      => $e->getMessage(),
             ]);
         }
+    }
+
+    /**
+     * After a first send: alert only when it reached nobody — the send was claimed, every
+     * attempt failed, and so its recipient list was corrected to empty.
+     */
+    public function alertIfNobodyReached(Invoice $invoice, PaymentSession $session, string $pmsLabel = 'Clio'): void
+    {
+        $session = $session->fresh();
+
+        if (! $session || $session->payment_link_sent_at === null || ! empty($session->payment_link_last_sent_to)) {
+            return;
+        }
+
+        $failed = AuditLog::query()
+            ->where('event_type', 'payment_link.initial_send_failed')
+            ->where('entity_type', 'payment_session')
+            ->where('entity_id', (string) $session->id)
+            ->exists();
+
+        if ($failed) {
+            $this->alertOnce($invoice, $pmsLabel, self::ALL_FAILED);
+        }
+    }
+
+    /** @return array{0: string, 1: string} subject and body */
+    private function message(Invoice $invoice, string $pmsLabel, string $reason, string $what, string $number, string $customer): array
+    {
+        $resend = "open SimpHub's Invoice List and click Resend on {$what} #{$number}.";
+
+        if ($reason === self::ALL_FAILED) {
+            return [
+                "Action needed: {$what} #{$number} was not emailed",
+                "No email was sent for invoice #{$number}. Sending to every recipient failed.\n\n"
+                ."To send it: check the recipients' email addresses in {$pmsLabel}, then {$resend}",
+            ];
+        }
+
+        // Clio bills also go to the matter's bill recipients, so name both.
+        if ($pmsLabel === 'Clio') {
+            return [
+                "Action needed: {$what} #{$number} was not emailed",
+                "No email was sent for invoice #{$number}. No bill recipient or client has an email on file.\n\n"
+                ."To send it: in Clio, add a primary email address to {$customer} or to a bill recipient on the matter, then {$resend}",
+            ];
+        }
+
+        return [
+            "Action needed: {$what} #{$number} has no client email",
+            "{$what} #{$number} for {$customer} is ready to send, but {$customer} has no primary email address in {$pmsLabel}, "
+            ."so SimpHub could not email the payment link.\n\n"
+            ."To send it: add a primary email address to the contact in {$pmsLabel}, then {$resend}",
+        ];
     }
 }

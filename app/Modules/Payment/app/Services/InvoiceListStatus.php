@@ -62,6 +62,7 @@ class InvoiceListStatus
                     $session,
                     $session ? ($failures['email'][$session->id] ?? null) : null,
                     $session && isset($failures['held'][$session->id]),
+                    $session ? ($failures['partial'][$session->id] ?? null) : null,
                 ),
                 'payment' => $this->paymentStatus(
                     $invoice,
@@ -75,13 +76,19 @@ class InvoiceListStatus
 
     /**
      * @param  array{at: Carbon, reason: ?string}|null  $lastFailure  latest send that reached nobody
+     * @param  array{at: Carbon, failed: string[]}|null  $partialFailure  latest send, if it reached some recipients but not all
      */
-    public function emailStatus(Invoice $invoice, ?PaymentSession $session, ?array $lastFailure, bool $held = false): array
+    public function emailStatus(Invoice $invoice, ?PaymentSession $session, ?array $lastFailure, bool $held = false, ?array $partialFailure = null): array
     {
         // Deliberately not sent (insurer-billed LEDES matter) — never to be read as a failure.
         if ((! $session || ! $session->payment_link_sent_at)
             && data_get($invoice->raw_payload, 'email_skipped') === \Modules\Inbound\Services\ClioBillRules::SKIP_LEDES) {
-            return $this->status('Skipped', 'neutral', null, 'Insurer-billed (LEDES) matter: no payment email is sent. Resend still sends one if needed.');
+            $value = trim((string) data_get($invoice->raw_payload, 'email_skip_value', ''));
+
+            return $this->status('Skipped: LEDES field', 'neutral', null, ($value !== ''
+                ? 'The matter\'s LEDES field is '.$value.', so no payment email was sent.'
+                : 'The matter\'s LEDES field marks it insurer-billed, so no payment email was sent.')
+                .' Use Resend to send one anyway.');
         }
 
         if (! $session || ! $session->payment_link_sent_at) {
@@ -89,6 +96,11 @@ class InvoiceListStatus
                 $held                              => 'Held: trust payment links are turned off for this client',
                 ! $session && strtoupper((string) $invoice->status) === 'PAID'
                                                    => 'Nothing due, so no payment link was sent',
+                empty($invoice->recipient_emails) && $invoice->pms_source === 'clio'
+                                                   => implode('. ', array_filter([
+                                                       'No bill recipient or client has an email on file',
+                                                       $this->notSentToNote($invoice),
+                                                   ])),
                 empty($invoice->recipient_emails)  => 'No recipient email on the invoice',
                 default                            => null,
             });
@@ -115,9 +127,61 @@ class InvoiceListStatus
             return $this->status('Send failed', 'danger', $session->payment_link_sent_at);
         }
 
+        // The latest send reached some recipients but not all: still sent, with a softer tone.
+        $partial = $partialFailure && ! $partialFailure['at']->lt($lastDeliveredAt);
+        $tone    = $partial ? 'warning' : 'success';
+        $note    = implode('. ', array_filter([
+            $this->sentToNote($invoice, $session),
+            $partial ? 'Not sent to '.implode(', ', $this->namesFor($invoice, $partialFailure['failed'])).': delivery failed' : null,
+            $this->notSentToNote($invoice),
+            $reminderNote,
+        ])) ?: null;
+
         return $session->last_email_sent_at
-            ? $this->status('Resent', 'success', $session->last_email_sent_at, $reminderNote)
-            : $this->status('Sent', 'success', $session->payment_link_sent_at, $reminderNote);
+            ? $this->status('Resent', $tone, $session->last_email_sent_at, $note)
+            : $this->status('Sent', $tone, $session->payment_link_sent_at, $note);
+    }
+
+    /** "Sent to Sarah, Tom" — only for bills that record their recipients' names (Clio). */
+    private function sentToNote(Invoice $invoice, PaymentSession $session): ?string
+    {
+        if (empty(data_get($invoice->raw_payload, 'recipients'))) {
+            return null;
+        }
+
+        $sentTo = array_filter((array) ($session->payment_link_last_sent_to ?? []), 'is_string');
+
+        return $sentTo !== [] ? 'Sent to '.implode(', ', $this->namesFor($invoice, $sentTo)) : null;
+    }
+
+    /** "Not sent to Dana: no email on file" — bill recipients in Clio without an email. */
+    private function notSentToNote(Invoice $invoice): ?string
+    {
+        $names = array_filter((array) data_get($invoice->raw_payload, 'recipients_without_email', []), 'is_string');
+
+        return $names !== [] ? 'Not sent to '.implode(', ', $names).': no email on file' : null;
+    }
+
+    /**
+     * The recipients' names for these emails, from the bill's stored recipients; an
+     * address with no stored name (e.g. the firm's admin copy) shows as itself.
+     *
+     * @param  string[]  $emails
+     * @return string[]
+     */
+    private function namesFor(Invoice $invoice, array $emails): array
+    {
+        $names = [];
+        foreach ((array) data_get($invoice->raw_payload, 'recipients', []) as $recipient) {
+            if (is_array($recipient) && ! empty($recipient['email'])) {
+                $names[strtolower((string) $recipient['email'])] = (string) ($recipient['name'] ?? $recipient['email']);
+            }
+        }
+
+        return array_values(array_unique(array_map(
+            static fn ($email) => $names[strtolower(trim((string) $email))] ?? (string) $email,
+            $emails
+        )));
     }
 
     /**
@@ -185,7 +249,8 @@ class InvoiceListStatus
      */
     private function auditHistory(array $sessionIds): array
     {
-        $result = ['email' => [], 'payment' => [], 'held' => []];
+        $result = ['email' => [], 'payment' => [], 'held' => [], 'partial' => []];
+        $latestEmailSeen = [];
 
         foreach (array_chunk($sessionIds, 1000) as $chunk) {
             $rows = AuditLog::query()
@@ -217,7 +282,15 @@ class InvoiceListStatus
                 if ($reachedNobody) {
                     $reasons = array_values((array) ($payload['failure_reasons'] ?? []));
                     $result['email'][$row->entity_id] ??= ['at' => $at, 'reason' => $reasons[0] ?? null];
+                } elseif (! isset($latestEmailSeen[$row->entity_id])) {
+                    // Only the newest send's partial failure matters; rows are newest first.
+                    $result['partial'][$row->entity_id] = [
+                        'at'     => $at,
+                        'failed' => array_values(array_filter((array) ($payload['failed_emails'] ?? []), 'is_string')),
+                    ];
                 }
+
+                $latestEmailSeen[$row->entity_id] = true;
             }
         }
 

@@ -45,16 +45,20 @@ class ClioLedesBalanceAndPdfTest extends TestCase
         ]]]));
     }
 
-    public function test_ledes_picklist_skips_only_on_yes(): void
+    public function test_ledes_picklist_sends_only_on_a_send_value(): void
     {
-        $matter = fn (?string $option, int $id = 501) => [['custom_field_values' => [[
+        $matter = fn (?string $option, ?int $id = 501) => [['custom_field_values' => [[
             'field_name' => 'LEDES', 'field_type' => 'picklist', 'value' => $id,
             'picklist_option' => $option === null ? null : ['id' => $id, 'option' => $option],
         ]]]];
 
         $this->assertSame('ledes_custom_field', ClioBillRules::ledesSkipReason($matter('Yes')));
+        $this->assertSame('"Yes"', ClioBillRules::ledesSkipValue($matter('Yes')));
         $this->assertNull(ClioBillRules::ledesSkipReason($matter('No', 502)), 'the option id must not read as Yes');
-        $this->assertNull(ClioBillRules::ledesSkipReason($matter(null)));
+        $this->assertNull(ClioBillRules::ledesSkipReason($matter('N/A', 503)));
+        $this->assertNull(ClioBillRules::ledesSkipReason($matter(null, null)), 'nothing chosen sends');
+        // An option is chosen but Clio didn't return its text: unknown, so fail-safe skip.
+        $this->assertSame('an option SimpHub could not read', ClioBillRules::ledesSkipValue($matter(null)));
     }
 
     public function test_ledes_checkbox_custom_field_skips_even_with_the_native_setting_off(): void
@@ -62,10 +66,26 @@ class ClioLedesBalanceAndPdfTest extends TestCase
         $matter = fn ($value, $name = 'LEDES') => [['require_utbms_codes' => false, 'custom_field_values' => [['field_name' => $name, 'value' => $value]]]];
 
         $this->assertSame('ledes_custom_field', ClioBillRules::ledesSkipReason($matter(true)));
+        $this->assertSame('ticked', ClioBillRules::ledesSkipValue($matter(true)));
         $this->assertSame('ledes_custom_field', ClioBillRules::ledesSkipReason($matter('true', ' ledes ')));
         $this->assertNull(ClioBillRules::ledesSkipReason($matter(false)));
         $this->assertNull(ClioBillRules::ledesSkipReason($matter(null)));
         $this->assertNull(ClioBillRules::ledesSkipReason($matter(true, 'Pass Fees')));
+    }
+
+    public function test_ledes_text_is_fail_safe_only_send_values_send(): void
+    {
+        $matter = fn ($value) => [['custom_field_values' => [['field_name' => 'LEDES', 'field_type' => 'text_line', 'value' => $value]]]];
+
+        foreach (['', '  ', 'No', 'no', ' NO ', 'N', 'n', 'False', 'FALSE', '0', 'None', 'none', 'N/A', 'n/a', 0, 0.0, null, false] as $send) {
+            $this->assertNull(ClioBillRules::ledesSkipValue($matter($send)), 'should send: '.var_export($send, true));
+        }
+
+        foreach (['Yes', 'Y', 'True', '1', 'On', 'Checked', 'Yse', 'yes.', 'Yes - insurer', 'No.', 'Nope', 'NA', 1] as $skip) {
+            $this->assertNotNull(ClioBillRules::ledesSkipValue($matter($skip)), 'should skip: '.var_export($skip, true));
+        }
+
+        $this->assertSame('"Yes - insurer"', ClioBillRules::ledesSkipValue($matter(' Yes - insurer ')));
     }
 
     public function test_any_ledes_matter_on_a_multi_matter_bill_skips(): void
@@ -173,7 +193,11 @@ class ClioLedesBalanceAndPdfTest extends TestCase
 
         $this->assertSame(ClioBillRules::SKIP_LEDES, data_get($result['invoice']->raw_payload, 'email_skipped'));
         $this->assertDatabaseHas('audit_logs', ['event_type' => 'PAYMENT_LINK_SKIPPED']);
-        $this->assertSame('Skipped', app(InvoiceListStatus::class)->emailStatus($result['invoice'], $result['payment_session'], null)['label']);
+        $this->assertSame('ticked', data_get($result['invoice']->raw_payload, 'email_skip_value'));
+
+        $status = app(InvoiceListStatus::class)->emailStatus($result['invoice'], $result['payment_session'], null);
+        $this->assertSame('Skipped: LEDES field', $status['label']);
+        $this->assertStringContainsString('LEDES field is ticked', $status['detail']);
     }
 
     public function test_approved_bill_is_charged_its_balance(): void

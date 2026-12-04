@@ -38,9 +38,13 @@ class ClioInvoiceIngestionService
             ?? $this->client->isTrustBill($connection, $externalInvoiceId);
         $normalized = $this->normalizeInvoice($invoicePayload, $triggerPayload, $isTrust);
         $customerPayload = $this->fetchCustomerPayload($connection, (string) $normalized['external_client_id']);
-        $recipientEmails = $this->extractClientEmails($invoicePayload);
         $matterPayload = $this->fetchMatterPayload($connection, $normalized, $pmsClientId);
-        $ledesReason = $this->ledesSkipReason($connection, $billData, $matterPayload, $pmsClientId);
+        $billMatters = $this->billMatters($connection, $billData, $matterPayload, $pmsClientId);
+        $ledesValue = ClioBillRules::ledesSkipValue($billMatters);
+        $ledesReason = $ledesValue !== null ? 'ledes_custom_field' : null;
+        // The client's email plus every bill recipient on the bill's matters, each emailed once.
+        $recipients = self::resolveRecipients($billData, $billMatters, $this->extractClientEmails($invoicePayload));
+        $recipientEmails = $recipients['emails'];
 
         $existing = Invoice::query()
             ->where('pms_source', 'clio')
@@ -66,7 +70,7 @@ class ClioInvoiceIngestionService
             return ['invoice' => null, 'payment_session' => null, 'emails_sent' => 0, 'skipped' => 'created_before_connection'];
         }
 
-        $result = DB::transaction(function () use ($normalized, $invoicePayload, $customerPayload, $matterPayload, $triggerPayload, $recipientEmails, $pmsClientId, $ledesReason) {
+        $result = DB::transaction(function () use ($normalized, $invoicePayload, $customerPayload, $matterPayload, $triggerPayload, $recipientEmails, $recipients, $pmsClientId, $ledesReason, $ledesValue) {
             $invoice = Invoice::query()->updateOrCreate(
                 [
                     'pms_source' => 'clio',
@@ -91,6 +95,10 @@ class ClioInvoiceIngestionService
                         // Insurer-billed (LEDES) matter: no payment email — shown as Skipped.
                         'email_skipped'     => $ledesReason ? ClioBillRules::SKIP_LEDES : null,
                         'email_skip_reason' => $ledesReason,
+                        'email_skip_value'  => $ledesValue,
+                        // Who the payment email goes to, for the invoice list's "Sent to".
+                        'recipients'               => $recipients['recipients'],
+                        'recipients_without_email' => $recipients['without_email'],
                     ],
                     'recipient_emails' => $recipientEmails,
                     'synced_at'        => now(),
@@ -155,6 +163,7 @@ class ClioInvoiceIngestionService
                 'pms_client_id' => $pmsClientId,
                 'reason'        => 'ledes_matter',
                 'detail'        => $ledesReason,
+                'ledes_value'   => $ledesValue,
             ]);
         }
 
@@ -189,6 +198,12 @@ class ClioInvoiceIngestionService
                 $result['payment_session'],
                 $recipientEmails
             );
+
+            // Someone to send to, but every send failed: the merchant hears about it once.
+            // A partial failure still reached someone, so it only shows in the invoice list.
+            if ($emailsSent === 0 && $recipientEmails !== []) {
+                $this->missingRecipientAlert->alertIfNobodyReached($result['invoice'], $result['payment_session']);
+            }
         }
 
         if ($emailsSent > 0) {
@@ -248,12 +263,14 @@ class ClioInvoiceIngestionService
     }
 
     /**
-     * Why this bill gets no payment email because its matter is billed to an insurer (LEDES):
-     * Clio's LEDES setting or the firm's "LEDES" checkbox on any of the bill's matters. The
-     * single matter was already fetched; a bill for several matters fetches the others.
-     * Best-effort: a matter that can't be read counts as not LEDES, and is logged.
+     * Every matter on the bill, for the LEDES check and the bill recipients. The single
+     * matter was already fetched; a bill for several matters fetches the others.
+     * Best-effort: a matter that can't be read is left out (so counts as not LEDES and adds
+     * no recipients), and is logged.
+     *
+     * @return array<int, array>
      */
-    private function ledesSkipReason(ClioConnection $connection, array $billData, array $matterPayload, string $pmsClientId): ?string
+    public function billMatters(ClioConnection $connection, array $billData, array $matterPayload, string $pmsClientId): array
     {
         $matters = [];
 
@@ -271,7 +288,7 @@ class ClioInvoiceIngestionService
             try {
                 $matters[] = (array) Arr::get($this->client->fetchMatter($connection, $matterId), 'data', []);
             } catch (\Throwable $e) {
-                Log::warning('Clio matter fetch for the LEDES check failed', [
+                Log::warning('Clio matter fetch for the LEDES check and bill recipients failed', [
                     'pms_client_id' => $pmsClientId,
                     'matter_id'     => $matterId,
                     'error'         => $e->getMessage(),
@@ -279,7 +296,35 @@ class ClioInvoiceIngestionService
             }
         }
 
-        return ClioBillRules::ledesSkipReason($matters);
+        return $matters;
+    }
+
+    /**
+     * The bill's recipients (client and matter bill recipients) as stored on the invoice:
+     * the emails to send to, and the details the invoice list shows.
+     *
+     * @param  array<int, array>  $matters
+     * @return array{emails: list<string>, recipients: list<array>, without_email: list<string>}
+     */
+    public static function resolveRecipients(array $billData, array $matters, array $extraClientEmails = []): array
+    {
+        $resolved   = ClioBillRules::billRecipients($billData, $matters);
+        $recipients = $resolved['recipients'];
+        $known      = array_map(static fn (array $r) => strtolower($r['email']), $recipients);
+
+        // Any other address read off the bill's client (older payload shapes).
+        foreach ($extraClientEmails as $email) {
+            if (! in_array(strtolower($email), $known, true)) {
+                $known[]      = strtolower($email);
+                $recipients[] = ['name' => trim((string) Arr::get($billData, 'client.name', '')) ?: $email, 'email' => $email, 'source' => 'client'];
+            }
+        }
+
+        return [
+            'emails'        => array_values(array_map(static fn (array $r) => $r['email'], $recipients)),
+            'recipients'    => $recipients,
+            'without_email' => $resolved['without_email'],
+        ];
     }
 
     /**

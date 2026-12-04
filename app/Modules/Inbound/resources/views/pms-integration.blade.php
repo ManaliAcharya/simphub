@@ -3008,7 +3008,7 @@
                                                 @endif
                                                 @if ($listStatus['detail'])
                                                     <div style="font-size:12px;color:#4b5563;margin-top:2px;max-width:240px;">
-                                                        {{ \Illuminate\Support\Str::limit($listStatus['detail'], 90) }}
+                                                        {{ \Illuminate\Support\Str::limit($listStatus['detail'], 180) }}
                                                     </div>
                                                 @endif
                                             </td>
