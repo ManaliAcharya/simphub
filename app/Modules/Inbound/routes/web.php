@@ -14,6 +14,7 @@ use Modules\Inbound\Http\Controllers\PmsIntegrationController;
 use Modules\Inbound\Http\Controllers\QuickBooksAuthController;
 use Modules\Inbound\Http\Controllers\CustomPmsController;
 use Modules\Inbound\Http\Controllers\TerminalClientController;
+use Modules\Inbound\Http\Controllers\TerminalHubController;
 
 Route::middleware('web')->group(function (): void {
 
@@ -39,6 +40,12 @@ Route::middleware('web')->group(function (): void {
             //New routes for delete &  inactivate client
             Route::patch('/{client_id}',[ClientConfigController::class,'updateStatus'])->name('update-status');
             Route::delete('/{client_id}',[ClientConfigController::class,'destroy'])->name('destroy');
+
+            // Manage Terminals: provision a client's in-person terminals in TerminalHub.
+            Route::get('/{client_id}/terminals', [TerminalHubController::class, 'show'])->name('terminals');
+            Route::post('/{client_id}/terminals', [TerminalHubController::class, 'provision'])
+                ->middleware('throttle:20,1')
+                ->name('terminals.provision');
         });
 
         // ── Boarding (ISO) client admin pages — additional to the shared flow above ──

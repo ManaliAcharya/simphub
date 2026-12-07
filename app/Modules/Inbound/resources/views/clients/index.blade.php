@@ -593,6 +593,9 @@
 
                                     @if ($isBoarding)
                                         <a href="{{ route('inbound.clients.boarding.api-docs', $client->client_id) }}" class="action-btn">API Docs →</a>
+                                    @else
+                                        <a href="{{ route('inbound.clients.terminals', $client->id) }}" class="action-btn"
+                                            title="Provision this client's in-person terminals in TerminalHub">Manage Terminals →</a>
                                     @endif
                                 </td>
                             </tr>
