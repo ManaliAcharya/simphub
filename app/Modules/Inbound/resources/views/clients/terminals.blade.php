@@ -19,13 +19,15 @@
         .field-grid .full { grid-column: 1 / -1; }
         @media (max-width: 640px) { .field-grid { grid-template-columns: 1fr; } }
 
-        .field label { display: block; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #4b5563; margin: 0 0 6px; }
-        .field label .req { color: #b91c1c; }
-        .field input { width: 100%; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 8px; font: inherit; font-size: 14px; box-sizing: border-box; background: #fff; color: #111827; }
-        .field input:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .15); }
-        .field input[aria-invalid="true"] { border-color: #dc2626; }
-        .field .error { color: #b91c1c; font-size: 12px; margin-top: 4px; }
-        .field .hint { color: #6b7280; font-size: 12px; margin-top: 4px; }
+        .th-field { min-width: 0; }
+        .th-field label { display: block; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #4b5563; margin: 0 0 6px; }
+        .th-field label .req { display: inline; color: #b91c1c; margin-left: 2px; }
+        .th-field input { width: 100%; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 8px; font: inherit; font-size: 14px; box-sizing: border-box; background: #fff; color: #111827; }
+        .th-field input:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .15); }
+        .th-field input[aria-invalid="true"] { border-color: #dc2626; }
+        .th-field input[readonly] { background: #f3f4f6; color: #374151; cursor: default; }
+        .th-field .error { color: #b91c1c; font-size: 12px; margin-top: 4px; }
+        .th-field .hint { color: #6b7280; font-size: 12px; margin-top: 4px; }
 
         .terminal-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: end; padding: 12px 0; border-bottom: 1px solid #f1f5f9; }
         .terminal-row:first-of-type { padding-top: 0; }
@@ -120,7 +122,7 @@
                 <p class="section-note">Enter the serial number (SN) from the device label. SimpHub asks TerminalHub what it knows about the device; nothing is changed.</p>
 
                 <form method="GET" action="{{ route('inbound.clients.terminals.device', $client->id) }}" class="lookup-form" role="search">
-                    <div class="field" style="flex:1;">
+                    <div class="th-field" style="flex:1;">
                         <label for="lookup-sn">Serial number (SN) <span class="req" aria-hidden="true">*</span></label>
                         <input type="text" id="lookup-sn" name="sn" value="{{ $lookup['sn'] }}" required maxlength="100" autocomplete="off" spellcheck="false"
                             aria-invalid="{{ $lookup['error'] && ! $lookup['result'] && $lookup['sn'] === '' ? 'true' : 'false' }}"
@@ -198,47 +200,48 @@
                 </p>
 
                 <div class="field-grid">
-                    <div class="field">
-                        <label for="merchantNo">Merchant ID (MID) <span class="req" aria-hidden="true">*</span></label>
-                        <input type="text" id="merchantNo" name="merchant[merchantNo]" value="{{ $m('merchantNo') }}" required inputmode="numeric" autocomplete="off" aria-invalid="{{ $invalid('merchant.merchantNo') }}" @error('merchant.merchantNo') aria-describedby="merchantNo-error" @enderror>
-                        @error('merchant.merchantNo') <div class="error" id="merchantNo-error">{{ $message }}</div> @enderror
+                    <div class="th-field">
+                        <label for="merchantNo">Merchant ID (MID)</label>
+                        {{-- Always the client's SimpHub client ID; not submitted, the server sets it. --}}
+                        <input type="text" id="merchantNo" value="{{ $merchant['merchantNo'] ?? '' }}" readonly class="mono" aria-describedby="merchantNo-hint">
+                        <div class="hint" id="merchantNo-hint">This client's SimpHub client ID, sent to TerminalHub as the MID.</div>
                     </div>
-                    <div class="field">
+                    <div class="th-field">
                         <label for="merchantName">Merchant name <span class="req" aria-hidden="true">*</span></label>
                         <input type="text" id="merchantName" name="merchant[name]" value="{{ $m('name') }}" required autocomplete="off" aria-invalid="{{ $invalid('merchant.name') }}" @error('merchant.name') aria-describedby="merchantName-error" @enderror>
                         @error('merchant.name') <div class="error" id="merchantName-error">{{ $message }}</div> @enderror
                     </div>
-                    <div class="field">
+                    <div class="th-field">
                         <label for="contactName">Contact name</label>
                         <input type="text" id="contactName" name="merchant[contactName]" value="{{ $m('contactName') }}" autocomplete="off" aria-invalid="{{ $invalid('merchant.contactName') }}">
                         @error('merchant.contactName') <div class="error">{{ $message }}</div> @enderror
                     </div>
-                    <div class="field">
+                    <div class="th-field">
                         <label for="contactPhone">Contact phone</label>
                         <input type="text" id="contactPhone" name="merchant[contactPhone]" value="{{ $m('contactPhone') }}" inputmode="tel" autocomplete="off" aria-invalid="{{ $invalid('merchant.contactPhone') }}">
                         @error('merchant.contactPhone') <div class="error">{{ $message }}</div> @enderror
                     </div>
-                    <div class="field">
+                    <div class="th-field">
                         <label for="merchantEmail">Email</label>
                         <input type="email" id="merchantEmail" name="merchant[email]" value="{{ $m('email') }}" autocomplete="off" aria-invalid="{{ $invalid('merchant.email') }}" @error('merchant.email') aria-describedby="merchantEmail-error" @enderror>
                         @error('merchant.email') <div class="error" id="merchantEmail-error">{{ $message }}</div> @enderror
                     </div>
-                    <div class="field">
+                    <div class="th-field">
                         <label for="city">City</label>
                         <input type="text" id="city" name="merchant[city]" value="{{ $m('city') }}" autocomplete="off" aria-invalid="{{ $invalid('merchant.city') }}">
                         @error('merchant.city') <div class="error">{{ $message }}</div> @enderror
                     </div>
-                    <div class="field">
+                    <div class="th-field">
                         <label for="postCode">Postal code</label>
                         <input type="text" id="postCode" name="merchant[postCode]" value="{{ $m('postCode') }}" autocomplete="off" aria-invalid="{{ $invalid('merchant.postCode') }}">
                         @error('merchant.postCode') <div class="error">{{ $message }}</div> @enderror
                     </div>
-                    <div class="field">
+                    <div class="th-field">
                         <label for="address">Address</label>
                         <input type="text" id="address" name="merchant[address]" value="{{ $m('address') }}" autocomplete="off" aria-invalid="{{ $invalid('merchant.address') }}">
                         @error('merchant.address') <div class="error">{{ $message }}</div> @enderror
                     </div>
-                    <div class="field full">
+                    <div class="th-field full">
                         <label for="registerAddress">Registered address</label>
                         <input type="text" id="registerAddress" name="merchant[registerAddress]" value="{{ $m('registerAddress') }}" autocomplete="off" aria-describedby="registerAddress-hint" aria-invalid="{{ $invalid('merchant.registerAddress') }}">
                         <div class="hint" id="registerAddress-hint">Leave blank to use the address above.</div>
@@ -255,12 +258,12 @@
                 <div id="terminal-rows">
                     @foreach ($oldTerminals as $i => $terminal)
                         <div class="terminal-row">
-                            <div class="field">
+                            <div class="th-field">
                                 <label for="terminalNo-{{ $i }}">Terminal number (TID) <span class="req" aria-hidden="true">*</span></label>
                                 <input type="text" id="terminalNo-{{ $i }}" name="terminals[{{ $i }}][terminalNo]" value="{{ $terminal['terminalNo'] ?? '' }}" required autocomplete="off" aria-invalid="{{ $invalid("terminals.$i.terminalNo") }}">
                                 @error("terminals.$i.terminalNo") <div class="error">{{ $message }}</div> @enderror
                             </div>
-                            <div class="field">
+                            <div class="th-field">
                                 <label for="sn-{{ $i }}">Serial number (SN)</label>
                                 <input type="text" id="sn-{{ $i }}" name="terminals[{{ $i }}][sn]" value="{{ $terminal['sn'] ?? '' }}" autocomplete="off" aria-invalid="{{ $invalid("terminals.$i.sn") }}">
                                 @error("terminals.$i.sn") <div class="error">{{ $message }}</div> @enderror
@@ -269,7 +272,7 @@
                         </div>
                     @endforeach
                 </div>
-                @error('terminals') <div class="field"><div class="error">{{ $message }}</div></div> @enderror
+                @error('terminals') <div class="th-field"><div class="error">{{ $message }}</div></div> @enderror
 
                 <button type="button" class="action-btn" id="add-terminal-btn" style="margin-top:14px;" onclick="addTerminal()" @disabled(count($oldTerminals) >= $maxTerminals)>+ Add terminal</button>
             </div>
@@ -339,11 +342,11 @@
 
     <template id="terminal-row-template">
         <div class="terminal-row">
-            <div class="field">
+            <div class="th-field">
                 <label data-for="terminalNo">Terminal number (TID) <span class="req" aria-hidden="true">*</span></label>
                 <input type="text" data-name="terminalNo" required autocomplete="off">
             </div>
-            <div class="field">
+            <div class="th-field">
                 <label data-for="sn">Serial number (SN)</label>
                 <input type="text" data-name="sn" autocomplete="off">
             </div>
