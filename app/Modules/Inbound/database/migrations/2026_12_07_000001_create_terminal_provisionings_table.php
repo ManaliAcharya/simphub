@@ -18,7 +18,7 @@ return new class extends Migration
             $table->string('external_ref', 100)->nullable();
             $table->json('merchant');
             $table->json('terminals');
-            $table->string('status', 20); // success | failed
+            $table->string('status', 20); // success | failed | unknown (not confirmed: resend the same key)
             $table->unsignedSmallInteger('http_status')->nullable();
             $table->json('response')->nullable();
             $table->text('error')->nullable();

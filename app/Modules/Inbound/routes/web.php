@@ -46,6 +46,10 @@ Route::middleware('web')->group(function (): void {
             Route::post('/{client_id}/terminals', [TerminalHubController::class, 'provision'])
                 ->middleware('throttle:20,1')
                 ->name('terminals.provision');
+            // Link existing: look up a device already in TerminalHub by serial number (read-only).
+            Route::get('/{client_id}/terminals/device', [TerminalHubController::class, 'device'])
+                ->middleware('throttle:30,1')
+                ->name('terminals.device');
         });
 
         // ── Boarding (ISO) client admin pages — additional to the shared flow above ──

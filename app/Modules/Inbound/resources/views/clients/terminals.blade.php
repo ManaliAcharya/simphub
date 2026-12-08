@@ -54,12 +54,27 @@
         .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
         .pill-success { background: #dcfce7; color: #166534; }
         .pill-failed { background: #fee2e2; color: #991b1b; }
+        .pill-warn { background: #fef3c7; color: #92400e; }
+
+        .mode-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
+        .mode-tab { display: block; text-align: center; padding: 12px 16px; border-radius: 10px; border: 1.5px solid #e5e7eb; background: #fff; color: #374151; font-size: 14px; font-weight: 600; text-decoration: none; }
+        .mode-tab:hover { border-color: #2563eb; color: #2563eb; }
+        .mode-tab:focus-visible { outline: 3px solid rgba(37, 99, 235, .35); outline-offset: 2px; }
+        .mode-tab[aria-current="page"] { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
+
+        .lookup-form { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+        .device-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px 20px; margin: 0; }
+        .device-summary dt { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: #6b7280; margin-bottom: 4px; }
+        .device-summary dd { margin: 0; font-size: 14px; color: #111827; word-break: break-all; }
+        .device-details { margin-top: 18px; }
+        .device-details summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #2563eb; }
+        .action-btn:disabled { opacity: .5; cursor: not-allowed; }
         .muted { color: #6b7280; }
         h2.section-title { font-size: 15px; color: #111827; margin: 32px 0 12px; }
     </style>
 
     @php
-        $oldTerminals = old('terminals', [['terminalNo' => '', 'sn' => '']]);
+        $oldTerminals = old('terminals', [['terminalNo' => '', 'sn' => $prefillSn]]);
         $m = fn (string $key) => old("merchant.$key", $merchant[$key] ?? '');
         $invalid = fn (string $key) => $errors->has($key) ? 'true' : 'false';
     @endphp
@@ -77,6 +92,9 @@
         @if (session('success'))
             <div class="alert alert-success" role="status">{{ session('success') }}</div>
         @endif
+        @if (session('warning'))
+            <div class="alert alert-warn" role="alert"><strong>Not confirmed yet.</strong> {{ session('warning') }}</div>
+        @endif
         @if (session('error'))
             <div class="alert alert-error" role="alert">{{ session('error') }}</div>
         @endif
@@ -90,6 +108,82 @@
             <div class="alert alert-error" role="alert">Please fix the highlighted fields below.</div>
         @endif
 
+        <nav class="mode-tabs" aria-label="How to add a terminal">
+            <a href="{{ route('inbound.clients.terminals', $client->id) }}" class="mode-tab" @if ($tab === 'new') aria-current="page" @endif>Provision new</a>
+            <a href="{{ route('inbound.clients.terminals.device', $client->id) }}" class="mode-tab" @if ($tab === 'link') aria-current="page" @endif>Link existing</a>
+        </nav>
+
+        @if ($tab === 'link')
+            {{-- Link existing: look up a device already in the distributor's TerminalHub inventory --}}
+            <div class="section-box">
+                <span class="section-legend">Find device</span>
+                <p class="section-note">Enter the serial number (SN) from the device label. SimpHub asks TerminalHub what it knows about the device; nothing is changed.</p>
+
+                <form method="GET" action="{{ route('inbound.clients.terminals.device', $client->id) }}" class="lookup-form" role="search">
+                    <div class="field" style="flex:1;">
+                        <label for="lookup-sn">Serial number (SN) <span class="req" aria-hidden="true">*</span></label>
+                        <input type="text" id="lookup-sn" name="sn" value="{{ $lookup['sn'] }}" required maxlength="100" autocomplete="off" spellcheck="false"
+                            aria-invalid="{{ $lookup['error'] && ! $lookup['result'] && $lookup['sn'] === '' ? 'true' : 'false' }}"
+                            @if ($lookup['error']) aria-describedby="lookup-error" @endif>
+                    </div>
+                    <button type="submit" class="btn-primary" @disabled(! $configured)>Look up device</button>
+                </form>
+
+                @if ($lookup['error'])
+                    <div class="alert alert-error" id="lookup-error" role="alert" style="margin-top:16px;">{{ $lookup['error'] }}</div>
+                @endif
+
+                <div class="form-footer" style="margin-top:16px;">
+                    <span class="endpoint mono">GET {{ $baseUrl }}/v1/devices/{sn}</span>
+                </div>
+            </div>
+
+            @if ($result = $lookup['result'])
+                <div class="section-box" aria-live="polite">
+                    <span class="section-legend">Device</span>
+
+                    <dl class="device-summary">
+                        @foreach ($result['summary'] as $label => $value)
+                            <div>
+                                <dt>{{ $label }}</dt>
+                                <dd class="{{ $label === 'State' ? '' : 'mono' }}">
+                                    @if ($label === 'State')
+                                        <span class="pill {{ $result['bound'] ? 'pill-warn' : 'pill-success' }}">{{ $value }}</span>
+                                    @else
+                                        {{ $value }}
+                                    @endif
+                                </dd>
+                            </div>
+                        @endforeach
+                    </dl>
+
+                    @if ($result['bound'])
+                        <div class="alert alert-warn" style="margin-top:16px;">
+                            This device is already bound to a terminal. TerminalHub refuses to bind a device that is bound elsewhere, so unbind it first if it should move to this merchant.
+                        </div>
+                    @else
+                        <div class="form-footer" style="margin-top:16px;">
+                            <span class="muted" style="font-size:13px;">This device is not bound to a terminal yet.</span>
+                            <a href="{{ route('inbound.clients.terminals', ['client_id' => $client->id, 'sn' => $result['sn'] ?? $lookup['sn']]) }}" class="btn-primary">Provision a terminal with this device →</a>
+                        </div>
+                    @endif
+
+                    <details class="device-details">
+                        <summary>Everything TerminalHub returned</summary>
+                        <table class="history" style="margin-top:10px;">
+                            <tbody>
+                                @foreach ($result['details'] as $key => $value)
+                                    <tr>
+                                        <th scope="row" class="mono" style="background:none;text-transform:none;letter-spacing:0;font-weight:600;">{{ $key }}</th>
+                                        <td><pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word;">{{ $value }}</pre></td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </details>
+                </div>
+            @endif
+        @else
         <form method="POST" action="{{ route('inbound.clients.terminals.provision', $client->id) }}" id="provision-form" novalidate>
             @csrf
             <input type="hidden" name="idempotency_key" value="{{ $idempotencyKey }}">
@@ -100,6 +194,7 @@
                 <p class="section-note">
                     Filled in from this client's details{{ $provisionings->contains('status', 'success') ? ' and its last provisioning' : '' }}.
                     Check them against the merchant's VAR sheet before provisioning.
+                    TerminalHub takes plain text only: "&amp;" is sent as "and", and accented letters or " \ &lt; &gt; = ' are not accepted.
                 </p>
 
                 <div class="field-grid">
@@ -155,7 +250,7 @@
             {{-- Terminals --}}
             <div class="section-box">
                 <span class="section-legend">Terminals</span>
-                <p class="section-note">Enter each terminal's number (TID). Add the device serial number if the device is in hand; a terminal can be provisioned without one.</p>
+                <p class="section-note">Enter each terminal's number (TID). Add the device serial number if the device is in hand; a terminal can be provisioned without one. Up to {{ $maxTerminals }} terminals per request.</p>
 
                 <div id="terminal-rows">
                     @foreach ($oldTerminals as $i => $terminal)
@@ -176,7 +271,7 @@
                 </div>
                 @error('terminals') <div class="field"><div class="error">{{ $message }}</div></div> @enderror
 
-                <button type="button" class="action-btn" style="margin-top:14px;" onclick="addTerminal()">+ Add terminal</button>
+                <button type="button" class="action-btn" id="add-terminal-btn" style="margin-top:14px;" onclick="addTerminal()" @disabled(count($oldTerminals) >= $maxTerminals)>+ Add terminal</button>
             </div>
 
             <div class="form-footer">
@@ -184,6 +279,7 @@
                 <button type="submit" class="btn-primary" id="provision-btn" @disabled(! $configured)>Provision</button>
             </div>
         </form>
+        @endif
 
         {{-- History --}}
         <h2 class="section-title">Provisioning history</h2>
@@ -213,8 +309,21 @@
                                 </td>
                                 <td class="mono">{{ $row->merchant['merchantNo'] ?? '' }}</td>
                                 <td>
+                                    @php
+                                        $resp = (array) $row->response;
+                                        $nexgoMerchantId = $resp['merchant']['nexgoMerchantId'] ?? $resp['nexgoMerchantId'] ?? null;
+                                    @endphp
                                     @if ($row->succeeded())
                                         <span class="pill pill-success">Provisioned</span>
+                                        @if (is_scalar($nexgoMerchantId) && $nexgoMerchantId !== '')
+                                            <div class="muted mono" style="margin-top:4px;">NEXGO merchant {{ $nexgoMerchantId }}</div>
+                                        @endif
+                                    @elseif ($row->unconfirmed())
+                                        <span class="pill pill-warn">Not confirmed</span>
+                                        <div class="muted" style="font-size:12px;margin-top:4px;max-width:320px;">
+                                            {{ \Illuminate\Support\Str::limit((string) $row->error, 200) }}
+                                            Entering the same details again and clicking Provision finishes this request; it will not provision twice.
+                                        </div>
                                     @else
                                         <span class="pill pill-failed">Failed</span>
                                         <div class="muted" style="font-size:12px;margin-top:4px;max-width:320px;">{{ \Illuminate\Support\Str::limit((string) $row->error, 200) }}</div>
@@ -244,8 +353,18 @@
 
     <script>
         let terminalIndex = {{ count($oldTerminals) }};
+        const maxTerminals = {{ (int) $maxTerminals }};
+
+        // TerminalHub takes at most this many terminals per request.
+        function updateAddButton() {
+            document.getElementById('add-terminal-btn').disabled =
+                document.querySelectorAll('#terminal-rows .terminal-row').length >= maxTerminals;
+        }
 
         function addTerminal() {
+            if (document.querySelectorAll('#terminal-rows .terminal-row').length >= maxTerminals) {
+                return;
+            }
             const row = document.getElementById('terminal-row-template').content.firstElementChild.cloneNode(true);
             const i = terminalIndex++;
             row.querySelectorAll('input[data-name]').forEach(function (input) {
@@ -258,6 +377,7 @@
             });
             document.getElementById('terminal-rows').appendChild(row);
             row.querySelector('input').focus();
+            updateAddButton();
         }
 
         function removeTerminal(button) {
@@ -267,10 +387,12 @@
                 return;
             }
             button.closest('.terminal-row').remove();
+            updateAddButton();
         }
 
         // One click, one request: the button stays disabled while TerminalHub answers.
-        document.getElementById('provision-form').addEventListener('submit', function () {
+        // (Only on the "Provision new" tab.)
+        document.getElementById('provision-form')?.addEventListener('submit', function () {
             const btn = document.getElementById('provision-btn');
             btn.disabled = true;
             btn.textContent = 'Provisioning…';
