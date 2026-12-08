@@ -9,6 +9,7 @@ use Illuminate\Support\Str;
 use Illuminate\View\View;
 use Modules\Audit\Services\AuditLogger;
 use Modules\Inbound\Models\Client;
+use Modules\Inbound\Models\TerminalHubApiLog;
 use Modules\Inbound\Models\TerminalProvisioning;
 use Modules\Inbound\Services\TerminalHubClient;
 
@@ -51,7 +52,7 @@ class TerminalHubController extends Controller
         } elseif (! $this->terminalHub->isConfigured()) {
             $lookup['error'] = 'TerminalHub is not set up. Add TERMINALHUB_BASE_URL, TERMINALHUB_CLIENT_ID and TERMINALHUB_CLIENT_SECRET to the environment.';
         } else {
-            $result = $this->terminalHub->device($sn);
+            $result = $this->terminalHub->forClient($client->id)->device($sn);
 
             if ($result['ok']) {
                 $lookup['result'] = $this->deviceView($result['device']);
@@ -81,6 +82,8 @@ class TerminalHubController extends Controller
             'tab'            => 'new',
             'prefillSn'      => '',
             'lookup'         => ['sn' => '', 'error' => null, 'result' => null],
+            // Every call made for this client, newest first (TerminalHubClient logs them all).
+            'apiLogs'        => TerminalHubApiLog::query()->where('client_id', $client->id)->latest('id')->limit(50)->get(),
         ], $extra));
     }
 
@@ -207,7 +210,7 @@ class TerminalHubController extends Controller
         $body        = ['externalRef' => $externalRef, 'merchant' => $merchant, 'terminals' => $terminals];
         $key         = $this->idempotencyKeyFor($client, $validated['idempotency_key'], $externalRef, $merchant, $terminals);
 
-        $result = $this->terminalHub->provision($body, $key);
+        $result = $this->terminalHub->forClient($client->id)->provision($body, $key);
 
         $status = match ($result['outcome']) {
             TerminalHubClient::OUTCOME_SUCCESS => TerminalProvisioning::STATUS_SUCCESS,

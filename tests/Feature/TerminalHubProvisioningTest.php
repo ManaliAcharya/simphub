@@ -344,6 +344,71 @@ class TerminalHubProvisioningTest extends TestCase
         Http::assertNothingSent();
     }
 
+    // --- API log -------------------------------------------------------------------------------
+
+    public function test_every_call_is_logged_with_what_was_sent_and_answered_without_secrets(): void
+    {
+        Http::fake([
+            self::BASE.'/oauth/token'     => Http::response(['access_token' => 'super-secret-token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
+            self::BASE.'/v1/provisioning' => Http::response(['error' => 'invalid_request', 'message' => 'The request is not valid.', 'details' => [['field' => 'merchant.merchantNo', 'message' => 'must be numeric']]], 400),
+        ]);
+        $client = $this->client();
+        $admin  = $this->user(UserRole::Admin);
+
+        $this->actingAs($admin)->from(route('inbound.clients.terminals', $client->id))
+            ->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-logged1'))
+            ->assertSessionHas('error', 'TerminalHub returned 400: The request is not valid. merchant.merchantNo: must be numeric [invalid_request]');
+
+        $logs = \Modules\Inbound\Models\TerminalHubApiLog::query()->orderBy('id')->get();
+        $this->assertSame(['token', 'provisioning'], $logs->pluck('kind')->all());
+        $this->assertTrue($logs->every(fn ($l) => $l->client_id === $client->id && $l->user_id === $admin->id));
+
+        [$token, $provisioning] = $logs->all();
+        $this->assertStringNotContainsString('super-secret-token', (string) $token->response_body);
+        $this->assertStringNotContainsString('simphub-secret', json_encode($token->request_headers));
+        $this->assertSame(200, $token->response_status);
+
+        $this->assertSame('POST', $provisioning->method);
+        $this->assertSame(self::BASE.'/v1/provisioning', $provisioning->url);
+        $this->assertSame('key-logged1', $provisioning->idempotency_key);
+        $this->assertSame('key-logged1', $provisioning->request_headers['Idempotency-Key']);
+        $this->assertSame('Bearer [token, not logged]', $provisioning->request_headers['Authorization']);
+        $this->assertSame($client->pms_client_id, $provisioning->request_body['merchant']['merchantNo']);
+        $this->assertSame(400, $provisioning->response_status);
+        $this->assertStringContainsString('must be numeric', $provisioning->response_body);
+
+        // The page shows the log, with both sides of the call.
+        $this->actingAs($admin)->get(route('inbound.clients.terminals', $client->id))
+            ->assertOk()
+            ->assertSee('TerminalHub API log')
+            ->assertSee('POST /v1/provisioning')
+            ->assertSee('must be numeric')
+            ->assertDontSee('super-secret-token');
+    }
+
+    public function test_a_call_with_no_answer_and_a_device_lookup_are_logged_too(): void
+    {
+        Http::fake([
+            self::BASE.'/oauth/token'     => Http::response(['access_token' => 't', 'expires_in' => 3600]),
+            self::BASE.'/v1/provisioning' => fn () => throw new \Illuminate\Http\Client\ConnectionException('cURL error 28: Operation timed out'),
+            self::BASE.'/v1/devices/SN42' => Http::response(['sn' => 'SN42', 'state' => 'unbound']),
+        ]);
+        $client = $this->client();
+        $admin  = $this->user(UserRole::Admin);
+
+        $this->actingAs($admin)->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-noanswer'));
+        $this->actingAs($admin)->get(route('inbound.clients.terminals.device', [$client->id, 'sn' => 'SN42']))->assertOk();
+
+        $provisioning = \Modules\Inbound\Models\TerminalHubApiLog::query()->where('kind', 'provisioning')->sole();
+        $this->assertNull($provisioning->response_status);
+        $this->assertStringContainsString('timed out', $provisioning->error);
+
+        $device = \Modules\Inbound\Models\TerminalHubApiLog::query()->where('kind', 'device')->sole();
+        $this->assertSame('GET', $device->method);
+        $this->assertSame(200, $device->response_status);
+        $this->assertSame($client->id, $device->client_id);
+    }
+
     // --- TerminalHub integration rules ------------------------------------------------------
 
     public function test_nexgo_outcome_unknown_is_not_a_failure_and_a_later_resend_reuses_the_key(): void

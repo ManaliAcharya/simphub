@@ -69,6 +69,10 @@
         .device-summary dt { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: #6b7280; margin-bottom: 4px; }
         .device-summary dd { margin: 0; font-size: 14px; color: #111827; word-break: break-all; }
         .device-details { margin-top: 18px; }
+        .log-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+        @media (max-width: 800px) { .log-pair { grid-template-columns: 1fr; } }
+        .log-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: #6b7280; margin-bottom: 4px; }
+        .log-pre { margin: 0; padding: 10px 12px; background: #f8fafc; border: 1px solid #e5e7eb; border-radius: 8px; white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow: auto; }
         .device-details summary { cursor: pointer; font-size: 13px; font-weight: 600; color: #2563eb; }
         .action-btn:disabled { opacity: .5; cursor: not-allowed; }
         .muted { color: #6b7280; }
@@ -332,6 +336,70 @@
                                         <div class="muted" style="font-size:12px;margin-top:4px;max-width:320px;">{{ \Illuminate\Support\Str::limit((string) $row->error, 200) }}</div>
                                     @endif
                                 </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        @endif
+
+        {{-- API log: every call SimpHub made to TerminalHub for this client, and the answer --}}
+        <h2 class="section-title">TerminalHub API log</h2>
+        <p class="muted" style="font-size:13px;margin-top:-6px;">The last {{ $apiLogs->count() < 50 ? '' : '50 ' }}calls SimpHub made to TerminalHub for this client: what was sent and exactly what TerminalHub answered. Secrets and tokens are never stored.</p>
+        @if ($apiLogs->isEmpty())
+            <p class="muted" style="font-size:13px;">No calls yet.</p>
+        @else
+            <div class="history-wrap">
+                <table class="history">
+                    <thead>
+                        <tr>
+                            <th scope="col">Date</th>
+                            <th scope="col">Call</th>
+                            <th scope="col">Result</th>
+                            <th scope="col">Time</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($apiLogs as $log)
+                            <tr>
+                                <td style="white-space:nowrap;">
+                                    <time datetime="{{ $log->created_at->copy()->utc()->toIso8601String() }}">{{ $log->created_at->copy()->utc()->format('M j, Y g:i:s A') }} UTC</time>
+                                </td>
+                                <td>
+                                    <div class="mono">{{ $log->method }} {{ \Illuminate\Support\Str::after($log->url, $baseUrl) ?: $log->url }}</div>
+                                    <details class="device-details" style="margin-top:6px;">
+                                        <summary>Request and response</summary>
+                                        <div class="log-pair">
+                                            <div>
+                                                <div class="log-label">Sent by SimpHub</div>
+                                                <pre class="mono log-pre">{{ $log->method }} {{ $log->url }}
+@foreach ((array) $log->request_headers as $name => $value){{ $name }}: {{ $value }}
+@endforeach
+@if ($log->request_body !== null)
+
+{{ json_encode($log->request_body, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) }}@endif</pre>
+                                            </div>
+                                            <div>
+                                                <div class="log-label">Answered by TerminalHub</div>
+                                                <pre class="mono log-pre">@if ($log->response_status !== null)HTTP {{ $log->response_status }}
+@foreach ((array) $log->response_headers as $name => $value){{ $name }}: {{ $value }}
+@endforeach
+
+{{ $log->prettyResponse() }}@else(no answer) {{ $log->error }}@endif</pre>
+                                            </div>
+                                        </div>
+                                    </details>
+                                </td>
+                                <td>
+                                    @if ($log->response_status === null)
+                                        <span class="pill pill-warn">No answer</span>
+                                    @elseif ($log->succeeded())
+                                        <span class="pill pill-success">{{ $log->response_status }}</span>
+                                    @else
+                                        <span class="pill pill-failed">{{ $log->response_status }}</span>
+                                    @endif
+                                </td>
+                                <td class="muted" style="white-space:nowrap;">{{ number_format((int) $log->duration_ms) }} ms</td>
                             </tr>
                         @endforeach
                     </tbody>
