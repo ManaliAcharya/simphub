@@ -57,6 +57,10 @@
         .pill-success { background: #dcfce7; color: #166534; }
         .pill-failed { background: #fee2e2; color: #991b1b; }
         .pill-warn { background: #fef3c7; color: #92400e; }
+        .pill-muted { background: #f1f5f9; color: #475569; }
+        .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+        .section-head .section-title { margin-bottom: 12px; }
+        .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
         .mode-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
         .mode-tab { display: block; text-align: center; padding: 12px 16px; border-radius: 10px; border: 1.5px solid #e5e7eb; background: #fff; color: #374151; font-size: 14px; font-weight: 600; text-decoration: none; }
@@ -330,6 +334,83 @@
                 <button type="submit" class="btn-primary" id="provision-btn" @disabled(! $configured)>Provision</button>
             </div>
         </form>
+        @endif
+
+        {{-- Live terminals: what TerminalHub has now for this client's MIDs --}}
+        <div class="section-head">
+            <h2 class="section-title">Provisioned terminals</h2>
+            @if ($liveTerminals['mids'] !== [] && $configured)
+                <a href="{{ request()->fullUrlWithQuery(['refresh' => 1]) }}" class="action-btn">Refresh from TerminalHub</a>
+            @endif
+        </div>
+        <p class="muted" style="font-size:13px;margin-top:-6px;">
+            As TerminalHub has them now{{ $liveTerminals['mids'] !== [] ? ', for MID '.implode(', ', $liveTerminals['mids']) : '' }}.
+        </p>
+
+        @foreach ($liveTerminals['errors'] as $mid => $message)
+            <div class="alert alert-warn" role="alert" style="margin-bottom:10px;">Could not load the terminals for MID {{ $mid }}: {{ $message }}</div>
+        @endforeach
+
+        @if ($liveTerminals['mids'] === [])
+            <p class="muted" style="font-size:13px;">No terminals have been provisioned for this client yet.</p>
+        @elseif ($liveTerminals['terminals'] === [] && $liveTerminals['errors'] === [])
+            <p class="muted" style="font-size:13px;">TerminalHub has no terminals under {{ count($liveTerminals['mids']) === 1 ? 'this MID' : 'these MIDs' }}.</p>
+        @elseif ($liveTerminals['terminals'] !== [])
+            <div class="history-wrap">
+                <table class="history">
+                    <caption class="sr-only">Terminals in TerminalHub for {{ $client->client_name }}</caption>
+                    <thead>
+                        <tr>
+                            <th scope="col">Terminal (TID)</th>
+                            <th scope="col">Device (SN)</th>
+                            <th scope="col">Model</th>
+                            <th scope="col">Device status</th>
+                            <th scope="col">State</th>
+                            @if (count($liveTerminals['mids']) > 1)
+                                <th scope="col">MID</th>
+                            @endif
+                            <th scope="col">Since</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($liveTerminals['terminals'] as $t)
+                            <tr>
+                                <td class="mono">{{ $t['terminalNo'] }}</td>
+                                <td class="mono">{{ $t['sn'] ?? '— none —' }}</td>
+                                <td>{{ $t['model'] ?? '—' }}</td>
+                                <td>
+                                    @if ($t['online'] === true)
+                                        <span class="pill pill-success">Online</span>
+                                    @elseif ($t['online'] === false)
+                                        <span class="pill pill-muted">Offline</span>
+                                        @if ($t['lastOnlineAt'])
+                                            <div class="muted" style="font-size:12px;margin-top:4px;">Last seen {{ \Illuminate\Support\Carbon::parse($t['lastOnlineAt'])->utc()->format('M j, Y g:i A') }} UTC</div>
+                                        @endif
+                                    @else
+                                        <span class="muted">—</span>
+                                    @endif
+                                </td>
+                                <td>
+                                    @if ($t['state'] === 'bound')
+                                        <span class="pill pill-success">Bound</span>
+                                    @elseif ($t['state'] === 'unbound')
+                                        <span class="pill pill-warn">No device</span>
+                                    @else
+                                        {{ $t['state'] ?? '—' }}
+                                    @endif
+                                </td>
+                                @if (count($liveTerminals['mids']) > 1)
+                                    <td class="mono">{{ $t['merchantNo'] }}</td>
+                                @endif
+                                <td style="white-space:nowrap;">
+                                    @php $since = $t['changedAt'] ?? $t['createdAt']; @endphp
+                                    {{ $since ? \Illuminate\Support\Carbon::parse($since)->utc()->format('M j, Y') : '—' }}
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
         @endif
 
         {{-- History --}}

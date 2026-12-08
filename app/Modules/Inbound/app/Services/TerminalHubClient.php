@@ -305,9 +305,9 @@ class TerminalHubClient
         try {
             for ($page = 1; $page <= min($pages, self::DEVICE_MAX_PAGES); $page++) {
                 $path     = '/v1/devices?page='.$page.'&pageSize='.self::DEVICE_PAGE_SIZE;
-                $response = $this->get($path, $this->accessToken());
+                $response = $this->get($path, $this->accessToken(), 'devices');
                 if ($response->status() === 401) {
-                    $response = $this->get($path, $this->accessToken(fresh: true));
+                    $response = $this->get($path, $this->accessToken(fresh: true), 'devices');
                 }
 
                 $json = $response->json();
@@ -344,6 +344,118 @@ class TerminalHubClient
         Cache::put($cacheKey, $result, self::DEVICE_CACHE_SECONDS);
 
         return $result;
+    }
+
+    /**
+     * A merchant's terminals as TerminalHub has them now (GET /v1/merchants/{mid}/terminals),
+     * each with its bound device's model and online status from
+     * GET /v1/merchants/{mid}/devices. Cached briefly; $fresh asks TerminalHub again.
+     *
+     * @return array{ok: bool, terminals: list<array{terminalNo: string, merchantNo: string, sn: ?string, state: ?string, changedAt: ?string, createdAt: ?string, model: ?string, online: ?bool, lastOnlineAt: ?string}>, error: ?string}
+     */
+    public function merchantTerminals(string $merchantNo, bool $fresh = false): array
+    {
+        if (! preg_match(self::MID_PATTERN, $merchantNo)) {
+            return ['ok' => false, 'terminals' => [], 'error' => 'Not a valid MID.'];
+        }
+
+        $cacheKey = $this->merchantTerminalsCacheKey($merchantNo);
+        if (! $fresh && is_array($cached = Cache::get($cacheKey))) {
+            return $cached;
+        }
+
+        $base      = '/v1/merchants/'.rawurlencode($merchantNo);
+        $terminals = $this->allPages($base.'/terminals');
+        if (! $terminals['ok']) {
+            return ['ok' => false, 'terminals' => [], 'error' => $terminals['error']];
+        }
+
+        // Device details are extra: if they can't load, the terminals still show.
+        $devices = $this->allPages($base.'/devices');
+        $bySn    = [];
+        foreach ($devices['ok'] ? $devices['items'] : [] as $d) {
+            if (is_array($d) && isset($d['sn'])) {
+                $bySn[strtolower((string) $d['sn'])] = $d;
+            }
+        }
+
+        $rows = [];
+        foreach ($terminals['items'] as $t) {
+            if (! is_array($t) || ! isset($t['terminalNo'])) {
+                continue;
+            }
+            $sn     = isset($t['sn']) && $t['sn'] !== '' ? (string) $t['sn'] : null;
+            $device = $sn !== null ? ($bySn[strtolower($sn)] ?? null) : null;
+            $rows[] = [
+                'terminalNo'   => (string) $t['terminalNo'],
+                'merchantNo'   => (string) ($t['merchantNo'] ?? $merchantNo),
+                'sn'           => $sn,
+                'state'        => $t['state'] ?? null,
+                'changedAt'    => $t['boundOrUnboundAt'] ?? null,
+                'createdAt'    => $t['createdAt'] ?? null,
+                'model'        => $device['model'] ?? null,
+                'online'       => $device['online'] ?? null,
+                'lastOnlineAt' => $device['lastOnlineAt'] ?? null,
+            ];
+        }
+        usort($rows, static fn ($a, $b) => strnatcasecmp($a['terminalNo'], $b['terminalNo']));
+
+        $result = ['ok' => true, 'terminals' => $rows, 'error' => null];
+        Cache::put($cacheKey, $result, self::DEVICE_CACHE_SECONDS);
+
+        return $result;
+    }
+
+    public function forgetMerchantTerminals(string $merchantNo): void
+    {
+        Cache::forget($this->merchantTerminalsCacheKey($merchantNo));
+    }
+
+    private function merchantTerminalsCacheKey(string $merchantNo): string
+    {
+        return 'terminalhub:merchant-terminals:'.sha1($this->baseUrl().'|'.config('services.terminalhub.client_id').'|'.$merchantNo);
+    }
+
+    /**
+     * Reads every page of a TerminalHub list endpoint ({page, pageSize, totalPages, items}).
+     *
+     * @return array{ok: bool, items: array, error: ?string}
+     */
+    private function allPages(string $path): array
+    {
+        $items = [];
+        $pages = 1;
+        $kind  = 'merchant-'.basename($path); // merchant-terminals | merchant-devices, in the API log
+
+        try {
+            for ($page = 1; $page <= min($pages, self::DEVICE_MAX_PAGES); $page++) {
+                $url      = $path.'?page='.$page.'&pageSize='.self::DEVICE_PAGE_SIZE;
+                $response = $this->get($url, $this->accessToken(), $kind);
+                if ($response->status() === 401) {
+                    $response = $this->get($url, $this->accessToken(fresh: true), $kind);
+                }
+
+                $json = $response->json();
+                if (! $response->successful() || ! is_array($json) || ! is_array($json['items'] ?? null)) {
+                    $status = $response->status();
+
+                    return ['ok' => false, 'items' => [], 'error' => match (true) {
+                        $status === 403 => 'SimpHub\'s TerminalHub client is not allowed to read this (missing scope).',
+                        $status === 429 => 'TerminalHub is receiving too many requests. Wait a minute and refresh.',
+                        default         => self::errorMessage(is_array($json) ? $json : null, $status, $response->body()),
+                    }];
+                }
+
+                $pages = max(1, (int) ($json['totalPages'] ?? 1));
+                array_push($items, ...array_values($json['items']));
+            }
+        } catch (TerminalHubAuthException $e) {
+            return ['ok' => false, 'items' => [], 'error' => $e->getMessage()];
+        } catch (ConnectionException) {
+            return ['ok' => false, 'items' => [], 'error' => 'Could not reach TerminalHub.'];
+        }
+
+        return ['ok' => true, 'items' => $items, 'error' => null];
     }
 
     /** Drop the cached device list (after provisioning binds some of them). */
@@ -409,10 +521,10 @@ class TerminalHubClient
         return ['ok' => false, 'status' => $status, 'device' => null, 'error' => $error];
     }
 
-    private function get(string $path, string $token): Response
+    private function get(string $path, string $token, string $kind = 'device'): Response
     {
         return $this->logged(
-            'device', 'GET', $this->baseUrl().$path,
+            $kind, 'GET', $this->baseUrl().$path,
             ['Authorization' => 'Bearer [token, not logged]', 'Accept' => 'application/json'],
             null, null,
             fn () => Http::baseUrl($this->baseUrl())

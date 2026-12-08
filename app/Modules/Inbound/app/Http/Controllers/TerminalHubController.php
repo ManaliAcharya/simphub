@@ -81,8 +81,11 @@ class TerminalHubController extends Controller
             ->latest()
             ->get();
 
+        $liveTerminals = $this->liveTerminals($client, $provisionings);
+
         return view('inbound::clients.terminals', array_merge([
             'client'         => $client,
+            'liveTerminals'  => $liveTerminals,
             'merchant'       => $this->merchantDefaults($client, $provisionings->firstWhere('status', TerminalProvisioning::STATUS_SUCCESS)),
             'provisionings'  => $provisionings,
             'configured'     => $this->terminalHub->isConfigured(),
@@ -96,6 +99,40 @@ class TerminalHubController extends Controller
             // Every call made for this client, newest first (TerminalHubClient logs them all).
             'apiLogs'        => TerminalHubApiLog::query()->where('client_id', $client->id)->latest('id')->limit(50)->get(),
         ], $extra));
+    }
+
+    /**
+     * The client's terminals as TerminalHub has them now, for every MID this client was
+     * provisioned under (successful or not-confirmed runs). ?refresh=1 skips the short cache.
+     *
+     * @return array{mids: list<string>, terminals: list<array>, errors: array<string, string>}
+     */
+    private function liveTerminals(Client $client, $provisionings): array
+    {
+        $mids = $provisionings
+            ->whereIn('status', [TerminalProvisioning::STATUS_SUCCESS, TerminalProvisioning::STATUS_UNKNOWN])
+            ->map(fn (TerminalProvisioning $p) => (string) ($p->merchant['merchantNo'] ?? ''))
+            ->filter(fn (string $mid) => preg_match(TerminalHubClient::MID_PATTERN, $mid) === 1)
+            ->unique()
+            ->values()
+            ->all();
+
+        $result = ['mids' => $mids, 'terminals' => [], 'errors' => []];
+        if ($mids === [] || ! $this->terminalHub->isConfigured()) {
+            return $result;
+        }
+
+        $fresh = request()->boolean('refresh');
+        foreach ($mids as $mid) {
+            $list = $this->terminalHub->forClient($client->id)->merchantTerminals($mid, $fresh);
+            if ($list['ok']) {
+                array_push($result['terminals'], ...$list['terminals']);
+            } else {
+                $result['errors'][$mid] = $list['error'];
+            }
+        }
+
+        return $result;
     }
 
     /**
@@ -230,6 +267,7 @@ class TerminalHubController extends Controller
 
         // Devices may now be bound: the next page load asks TerminalHub for a fresh list.
         $this->terminalHub->forgetAvailableDevices();
+        $this->terminalHub->forgetMerchantTerminals($merchant['merchantNo']);
 
         $status = match ($result['outcome']) {
             TerminalHubClient::OUTCOME_SUCCESS => TerminalProvisioning::STATUS_SUCCESS,

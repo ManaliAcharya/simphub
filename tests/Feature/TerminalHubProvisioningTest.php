@@ -37,6 +37,7 @@ class TerminalHubProvisioningTest extends TestCase
             self::BASE.'/oauth/token'     => Http::response(['access_token' => $token, 'token_type' => 'Bearer', 'expires_in' => 3600]),
             self::BASE.'/v1/provisioning' => $provisioning,
             self::BASE.'/v1/devices*'     => $this->devicePage($devices),
+            self::BASE.'/v1/merchants/*'  => Http::response(['page' => 1, 'pageSize' => 100, 'total' => 0, 'totalPages' => 1, 'items' => []]),
         ]);
     }
 
@@ -414,6 +415,61 @@ class TerminalHubProvisioningTest extends TestCase
             ->assertSee('name="terminals[0][sn]" value=""', false);
     }
 
+    // --- Provisioned terminals (live from TerminalHub) --------------------------------------------
+
+    public function test_provisioned_terminals_are_listed_live_from_terminalhub(): void
+    {
+        Http::fake([
+            self::BASE.'/oauth/token'                          => Http::response(['access_token' => 't', 'expires_in' => 3600]),
+            self::BASE.'/v1/devices?*'                         => $this->devicePage([]),
+            self::BASE.'/v1/merchants/844696990190/terminals*' => Http::response(['page' => 1, 'pageSize' => 100, 'total' => 3, 'totalPages' => 1, 'items' => [
+                ['terminalNo' => '0012', 'merchantNo' => '844696990190', 'merchantName' => 'Corner Cafe', 'nexgoTerminalId' => 3, 'sn' => 'N96A2400044', 'state' => 'bound', 'boundOrUnboundAt' => '2026-12-05T10:00:00Z', 'createdAt' => '2026-12-01T10:00:00Z', 'customParameters' => []],
+                ['terminalNo' => '0010', 'merchantNo' => '844696990190', 'merchantName' => 'Corner Cafe', 'nexgoTerminalId' => 1, 'sn' => 'N96A2400001', 'state' => 'bound', 'boundOrUnboundAt' => '2026-12-04T10:00:00Z', 'createdAt' => '2026-12-01T10:00:00Z', 'customParameters' => []],
+                ['terminalNo' => '0011', 'merchantNo' => '844696990190', 'merchantName' => 'Corner Cafe', 'nexgoTerminalId' => 2, 'sn' => null, 'state' => 'unbound', 'boundOrUnboundAt' => null, 'createdAt' => '2026-12-01T10:00:00Z', 'customParameters' => []],
+            ]]),
+            self::BASE.'/v1/merchants/844696990190/devices*'   => Http::response(['page' => 1, 'pageSize' => 100, 'total' => 2, 'totalPages' => 1, 'items' => [
+                ['sn' => 'N96A2400001', 'terminalNo' => '0010', 'model' => 'N96', 'online' => true, 'lastOnlineAt' => null, 'firmwareVersion' => null, 'installedApps' => []],
+                ['sn' => 'N96A2400044', 'terminalNo' => '0012', 'model' => 'N86', 'online' => false, 'lastOnlineAt' => '2026-12-07T09:30:00Z', 'firmwareVersion' => null, 'installedApps' => []],
+            ]]),
+        ]);
+        $client = $this->client();
+        TerminalProvisioning::query()->forceCreate([
+            'client_id' => $client->id, 'idempotency_key' => 'key-earlier1', 'external_ref' => $client->pms_client_id,
+            'merchant' => ['merchantNo' => '844696990190', 'name' => 'Corner Cafe'], 'terminals' => [['terminalNo' => '0010']],
+            'status' => TerminalProvisioning::STATUS_SUCCESS,
+        ]);
+        $admin = $this->user(UserRole::Admin);
+
+        $html = $this->actingAs($admin)->get(route('inbound.clients.terminals', $client->id))
+            ->assertOk()
+            ->assertSee('Provisioned terminals')
+            ->assertSee('for MID 844696990190')
+            ->assertSeeInOrder(['0010', 'N96A2400001', 'N96', 'Online', 'Bound'])
+            ->assertSeeInOrder(['0011', '— none —', 'No device'])
+            ->assertSeeInOrder(['0012', 'N96A2400044', 'N86', 'Offline', 'Last seen Dec 7, 2026 9:30 AM UTC'])
+            ->getContent();
+        $this->assertLessThan(strpos($html, '>0011<'), strpos($html, '>0010<'), 'Sorted by TID.');
+
+        // Cached between page loads; Refresh asks TerminalHub again.
+        $count = fn () => Http::recorded(fn (HttpRequest $r) => str_contains($r->url(), '/terminals?'))->count();
+        $this->actingAs($admin)->get(route('inbound.clients.terminals', $client->id));
+        $this->assertSame(1, $count());
+        $this->actingAs($admin)->get(route('inbound.clients.terminals', ['client_id' => $client->id, 'refresh' => 1]));
+        $this->assertSame(2, $count());
+    }
+
+    public function test_no_provisioned_terminals_needs_no_call(): void
+    {
+        $this->fakeTerminalHub(Http::response([], 500));
+        $client = $this->client();
+
+        $this->actingAs($this->user(UserRole::Admin))->get(route('inbound.clients.terminals', $client->id))
+            ->assertOk()
+            ->assertSee('No terminals have been provisioned for this client yet.');
+
+        $this->assertSame(0, Http::recorded(fn (HttpRequest $r) => str_contains($r->url(), '/v1/merchants/'))->count());
+    }
+
     // --- TerminalHub's real answer shapes and formats ---------------------------------------------
 
     public function test_terminalhub_formats_are_checked_before_sending(): void
@@ -527,6 +583,7 @@ class TerminalHubProvisioningTest extends TestCase
             self::BASE.'/oauth/token'     => Http::response(['access_token' => 't', 'expires_in' => 3600]),
             self::BASE.'/v1/provisioning' => fn () => throw new \Illuminate\Http\Client\ConnectionException('cURL error 28: Operation timed out'),
             self::BASE.'/v1/devices/SN42' => Http::response(['sn' => 'SN42', 'state' => 'unbound']),
+            self::BASE.'/v1/merchants/*'  => Http::response(['page' => 1, 'pageSize' => 100, 'total' => 0, 'totalPages' => 1, 'items' => []]),
         ]);
         $client = $this->client();
         $admin  = $this->user(UserRole::Admin);
