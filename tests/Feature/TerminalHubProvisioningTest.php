@@ -123,18 +123,22 @@ class TerminalHubProvisioningTest extends TestCase
             ->assertSee('value="73301"', false);
     }
 
-    public function test_mid_is_the_simphub_client_id_and_cannot_be_edited(): void
+    public function test_mid_is_entered_by_the_admin_and_never_prefilled(): void
     {
+        $this->fakeTerminalHub(Http::response(['status' => 'completed'], 200));
         $client = $this->client();
+        $admin  = $this->user(UserRole::Admin);
 
-        $html = $this->actingAs($this->user(UserRole::Admin))
-            ->get(route('inbound.clients.terminals', $client->id))
+        $this->actingAs($admin)->get(route('inbound.clients.terminals', $client->id))
             ->assertOk()
-            ->assertSee('id="merchantNo" value="'.$client->pms_client_id.'" readonly', false)
-            ->getContent();
+            ->assertSee('name="merchant[merchantNo]" value=""', false)
+            ->assertDontSee($client->pms_client_id.'" readonly', false);
 
-        // The field isn't submitted: the server always sets the MID itself.
-        $this->assertStringNotContainsString('name="merchant[merchantNo]"', $html);
+        // Not even from the last provisioning: the admin types it from the VAR sheet each time.
+        $this->actingAs($admin)->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-mid-0001'))->assertSessionHas('success');
+        $this->actingAs($admin)->get(route('inbound.clients.terminals', $client->id))
+            ->assertSee('name="merchant[merchantNo]" value=""', false)
+            ->assertSee('value="Corner Cafe"', false);
     }
 
     public function test_provision_posts_the_client_merchant_and_terminals(): void
@@ -158,7 +162,7 @@ class TerminalHubProvisioningTest extends TestCase
                 && $request->hasHeader('Idempotency-Key', 'key-00123')
                 && $request['externalRef'] === $client->pms_client_id
                 && $request['merchant'] === [
-                    'merchantNo' => $client->pms_client_id, 'name' => 'Corner Cafe', 'email' => 'pat@example.com',
+                    'merchantNo' => '844696990190', 'name' => 'Corner Cafe', 'email' => 'pat@example.com',
                     'city' => 'Austin', 'address' => '1 Main St', 'registerAddress' => '1 Main St',
                 ]
                 && $request['terminals'] === [['terminalNo' => 'T0001', 'sn' => 'FAKEN96000001'], ['terminalNo' => 'T0002']];
@@ -205,7 +209,7 @@ class TerminalHubProvisioningTest extends TestCase
         $this->assertTrue(TerminalProvisioning::query()->sole()->succeeded());
     }
 
-    public function test_validation_requires_name_and_a_terminal_number(): void
+    public function test_validation_requires_mid_name_and_a_terminal_number(): void
     {
         Http::fake();
         $client = $this->client();
@@ -216,7 +220,7 @@ class TerminalHubProvisioningTest extends TestCase
                 'merchant'        => ['merchantNo' => '', 'name' => ''],
                 'terminals'       => [['terminalNo' => '', 'sn' => 'SN1'], ['terminalNo' => 'T1', 'sn' => 'sn1']],
             ])
-            ->assertSessionHasErrors(['merchant.name', 'terminals.0.terminalNo', 'terminals.1.sn']);
+            ->assertSessionHasErrors(['merchant.merchantNo', 'merchant.name', 'terminals.0.terminalNo', 'terminals.1.sn']);
 
         Http::assertNothingSent();
     }
@@ -373,7 +377,7 @@ class TerminalHubProvisioningTest extends TestCase
         $this->assertSame('key-logged1', $provisioning->idempotency_key);
         $this->assertSame('key-logged1', $provisioning->request_headers['Idempotency-Key']);
         $this->assertSame('Bearer [token, not logged]', $provisioning->request_headers['Authorization']);
-        $this->assertSame($client->pms_client_id, $provisioning->request_body['merchant']['merchantNo']);
+        $this->assertSame('844696990190', $provisioning->request_body['merchant']['merchantNo']);
         $this->assertSame(400, $provisioning->response_status);
         $this->assertStringContainsString('must be numeric', $provisioning->response_body);
 
