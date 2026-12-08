@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
+use Modules\Inbound\Models\TerminalHubApiLog;
 
 /**
  * TerminalHub's provisioning API: creates (or updates) a merchant and its in-person
@@ -135,11 +136,17 @@ class TerminalHubClient
             }
         }
 
-        $response = Http::asForm()
-            ->acceptJson()
-            ->withBasicAuth((string) config('services.terminalhub.client_id'), (string) config('services.terminalhub.client_secret'))
-            ->timeout(30)
-            ->post($this->tokenUrl(), ['grant_type' => 'client_credentials']);
+        $form     = ['grant_type' => 'client_credentials'];
+        $response = $this->logged(
+            'token', 'POST', $this->tokenUrl(),
+            ['Authorization' => 'Basic [client id and secret, not logged]', 'Content-Type' => 'application/x-www-form-urlencoded', 'Accept' => 'application/json'],
+            $form, null,
+            fn () => Http::asForm()
+                ->acceptJson()
+                ->withBasicAuth((string) config('services.terminalhub.client_id'), (string) config('services.terminalhub.client_secret'))
+                ->timeout(30)
+                ->post($this->tokenUrl(), $form),
+        );
 
         $token = $response->successful() ? trim((string) $response->json('access_token')) : '';
 
@@ -303,11 +310,81 @@ class TerminalHubClient
 
     private function get(string $path, string $token): Response
     {
-        return Http::baseUrl($this->baseUrl())
-            ->withToken($token)
-            ->acceptJson()
-            ->timeout(30)
-            ->get($path);
+        return $this->logged(
+            'device', 'GET', $this->baseUrl().$path,
+            ['Authorization' => 'Bearer [token, not logged]', 'Accept' => 'application/json'],
+            null, null,
+            fn () => Http::baseUrl($this->baseUrl())
+                ->withToken($token)
+                ->acceptJson()
+                ->timeout(30)
+                ->get($path),
+        );
+    }
+
+    /** Tag the following calls' log rows with the SimpHub client they were made for. */
+    public function forClient(?string $clientId): static
+    {
+        $this->logClientId = $clientId;
+
+        return $this;
+    }
+
+    private ?string $logClientId = null;
+
+    /**
+     * Sends one call and records it in terminalhub_api_logs: what SimpHub sent and what
+     * TerminalHub answered (or that it didn't). Secrets are never stored: the Authorization
+     * header is replaced and an issued access_token is masked. A logging failure never
+     * breaks the call itself.
+     *
+     * @param  callable(): Response  $send
+     *
+     * @throws ConnectionException
+     */
+    private function logged(string $kind, string $method, string $url, array $headers, ?array $body, ?string $idempotencyKey, callable $send): Response
+    {
+        $started  = microtime(true);
+        $response = null;
+        $error    = null;
+
+        try {
+            return $response = $send();
+        } catch (ConnectionException $e) {
+            $error = $e->getMessage();
+
+            throw $e;
+        } finally {
+            $this->writeLog($kind, $method, $url, $headers, $body, $idempotencyKey, $response, $error, (int) round((microtime(true) - $started) * 1000));
+        }
+    }
+
+    private function writeLog(string $kind, string $method, string $url, array $headers, ?array $body, ?string $idempotencyKey, ?Response $response, ?string $error, int $ms): void
+    {
+        try {
+            $responseBody = $response?->body();
+            if ($kind === 'token' && $responseBody !== null) {
+                $responseBody = (string) preg_replace('/("access_token"\s*:\s*")[^"]*(")/', '$1[not logged]$2', $responseBody);
+            }
+
+            TerminalHubApiLog::query()->create([
+                'client_id'        => $this->logClientId,
+                'user_id'          => auth()->id(),
+                'kind'             => $kind,
+                'method'           => $method,
+                'url'              => mb_substr($url, 0, 500),
+                'idempotency_key'  => $idempotencyKey,
+                'request_headers'  => $headers,
+                'request_body'     => $body,
+                'response_status'  => $response?->status(),
+                'response_headers' => $response ? array_map(static fn ($v) => is_array($v) ? implode(', ', $v) : (string) $v, $response->headers()) : null,
+                'response_body'    => $responseBody !== null ? mb_substr($responseBody, 0, 65000) : null,
+                'error'            => $error !== null ? mb_substr($error, 0, 2000) : null,
+                'duration_ms'      => $ms,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('TerminalHub API log could not be written', ['kind' => $kind, 'error' => $e->getMessage()]);
+        }
     }
 
     /** @throws InvalidArgumentException */
@@ -358,13 +435,18 @@ class TerminalHubClient
 
     private function sendProvisioning(array $body, string $idempotencyKey, string $token): Response
     {
-        return Http::baseUrl($this->baseUrl())
-            ->withToken($token)
-            ->withHeaders(['Idempotency-Key' => $idempotencyKey])
-            ->acceptJson()
-            ->asJson()
-            ->timeout($this->timeout())
-            ->post('/v1/provisioning', $body);
+        return $this->logged(
+            'provisioning', 'POST', $this->baseUrl().'/v1/provisioning',
+            ['Authorization' => 'Bearer [token, not logged]', 'Idempotency-Key' => $idempotencyKey, 'Content-Type' => 'application/json', 'Accept' => 'application/json'],
+            $body, $idempotencyKey,
+            fn () => Http::baseUrl($this->baseUrl())
+                ->withToken($token)
+                ->withHeaders(['Idempotency-Key' => $idempotencyKey])
+                ->acceptJson()
+                ->asJson()
+                ->timeout($this->timeout())
+                ->post('/v1/provisioning', $body),
+        );
     }
 
     private static function isTimeout(ConnectionException $e): bool
@@ -395,16 +477,40 @@ class TerminalHubClient
             $message = json_encode($message);
         }
 
+        // Field-level reasons, wherever TerminalHub puts them: {"field": ["msg"]}, ["msg"], or
+        // [{"field"|"path"|"loc"|"param": ..., "message"|"msg"|"reason"|"detail": ...}].
         $details = [];
-        foreach ((array) ($json['errors'] ?? []) as $field => $errors) {
-            $text = is_array($errors) ? implode(' ', array_map(static fn ($e) => is_scalar($e) ? (string) $e : json_encode($e), $errors)) : (string) $errors;
-            $details[] = is_string($field) ? "{$field}: {$text}" : $text;
+        $lists   = [$json['errors'] ?? null, $json['details'] ?? null, $json['violations'] ?? null, $json['invalid_params'] ?? null,
+            $json['fieldErrors'] ?? null, is_array($json['error'] ?? null) ? ($json['error']['details'] ?? $json['error']['errors'] ?? null) : null];
+        foreach ($lists as $list) {
+            if (! is_array($list)) {
+                continue;
+            }
+            foreach ($list as $field => $errors) {
+                if (is_array($errors) && ! array_is_list($errors)) {
+                    $where = $errors['field'] ?? $errors['path'] ?? $errors['loc'] ?? $errors['param'] ?? $errors['name'] ?? $errors['pointer'] ?? null;
+                    $what  = $errors['message'] ?? $errors['msg'] ?? $errors['reason'] ?? $errors['detail'] ?? $errors['code'] ?? json_encode($errors);
+                    $where = is_array($where) ? implode('.', $where) : $where;
+                    $details[] = ($where !== null && $where !== '' ? "{$where}: " : (is_string($field) ? "{$field}: " : '')).(is_scalar($what) ? (string) $what : json_encode($what));
+
+                    continue;
+                }
+                $text      = is_array($errors) ? implode(' ', array_map(static fn ($e) => is_scalar($e) ? (string) $e : json_encode($e), $errors)) : (string) $errors;
+                $details[] = is_string($field) ? "{$field}: {$text}" : $text;
+            }
         }
+        $details = array_values(array_unique(array_filter($details, static fn ($d) => trim($d) !== '')));
 
         $message = trim(implode(' ', array_filter([is_string($message) ? $message : null, implode('; ', $details)])));
 
         if ($message === '') {
             $message = trim(mb_substr(strip_tags($raw), 0, 300));
+        }
+
+        // TerminalHub's machine code (e.g. invalid_request) helps when the message is generic.
+        $code = self::errorCode($json);
+        if ($code !== null && ! str_contains($message, $code)) {
+            $message = trim($message.' ['.$code.']');
         }
 
         return "TerminalHub returned {$status}".($message !== '' ? ": {$message}" : '.');
