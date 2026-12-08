@@ -25,6 +25,7 @@
         .th-field input { width: 100%; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 8px; font: inherit; font-size: 14px; box-sizing: border-box; background: #fff; color: #111827; }
         .th-field input:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .15); }
         .th-field input[aria-invalid="true"] { border-color: #dc2626; }
+        .th-field input[readonly] { background: #f3f4f6; color: #374151; cursor: default; }
         .th-field .error { color: #b91c1c; font-size: 12px; margin-top: 4px; }
         .th-field .hint { color: #6b7280; font-size: 12px; margin-top: 4px; }
 
@@ -200,9 +201,10 @@
 
                 <div class="field-grid">
                     <div class="th-field">
-                        <label for="merchantNo">Merchant ID (MID) <span class="req" aria-hidden="true">*</span></label>
-                        <input type="text" id="merchantNo" name="merchant[merchantNo]" value="{{ $m('merchantNo') }}" required inputmode="numeric" autocomplete="off" aria-invalid="{{ $invalid('merchant.merchantNo') }}" @error('merchant.merchantNo') aria-describedby="merchantNo-error" @enderror>
-                        @error('merchant.merchantNo') <div class="error" id="merchantNo-error">{{ $message }}</div> @enderror
+                        <label for="merchantNo">Merchant ID (MID)</label>
+                        {{-- Always the client's SimpHub client ID; not submitted, the server sets it. --}}
+                        <input type="text" id="merchantNo" value="{{ $merchant['merchantNo'] ?? '' }}" readonly class="mono" aria-describedby="merchantNo-hint">
+                        <div class="hint" id="merchantNo-hint">This client's SimpHub client ID, sent to TerminalHub as the MID.</div>
                     </div>
                     <div class="th-field">
                         <label for="merchantName">Merchant name <span class="req" aria-hidden="true">*</span></label>

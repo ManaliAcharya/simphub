@@ -160,8 +160,7 @@ class TerminalHubController extends Controller
 
         $validated = $request->validate([
             'idempotency_key'          => ['required', 'string', 'min:'.TerminalHubClient::KEY_MIN, 'max:'.TerminalHubClient::KEY_MAX],
-            'merchant.merchantNo'      => ['required', 'string', 'max:50', $plainText],
-            'merchant.name'            => ['required', 'string', 'max:255', $plainText],
+            'merchant.name'          => ['required', 'string', 'max:255', $plainText],
             'merchant.contactName'     => ['nullable', 'string', 'max:255', $plainText],
             'merchant.contactPhone'    => ['nullable', 'string', 'max:30', $plainText],
             'merchant.email'           => ['nullable', 'email', 'max:255', $plainText],
@@ -178,12 +177,17 @@ class TerminalHubController extends Controller
             'terminals.*.terminalNo.distinct' => 'The same terminal number is entered twice.',
             'terminals.*.sn.distinct'         => 'The same serial number is entered twice.',
         ], [
-            'merchant.merchantNo' => 'Merchant ID (MID)',
             'merchant.name'       => 'merchant name',
             'merchant.email'      => 'email',
         ]);
 
-        $merchant  = $this->clean($validated['merchant']);
+        // The MID is always the client's SimpHub client ID; whatever the form sends is ignored.
+        $mid = $this->merchantId($client);
+        if ($mid === null) {
+            return back()->withInput()->with('error', 'This client has no SimpHub client ID that TerminalHub can take as the MID, so it cannot be provisioned.');
+        }
+
+        $merchant  = ['merchantNo' => $mid] + $this->clean($validated['merchant']);
         $merchant['registerAddress'] ??= $merchant['address'] ?? null;
         $merchant  = array_filter($merchant, static fn ($v) => $v !== null);
         $terminals = array_values(array_map(
@@ -325,15 +329,15 @@ class TerminalHubController extends Controller
     private function merchantDefaults(Client $client, ?TerminalProvisioning $last): array
     {
         if ($last) {
-            return (array) $last->merchant;
+            return array_merge((array) $last->merchant, ['merchantNo' => $this->merchantId($client)]);
         }
 
         $cash = (array) ($client->cash_discount_details ?? []);
 
         // Written the way TerminalHub takes it ("&" as "and"), so the admin sees what is sent.
         return array_map(static fn ($v) => TerminalHubClient::cleanText((string) $v), array_filter([
-            'merchantNo'   => $this->gatewayMid($client),
-            'name'         => $cash['business_name'] ?? $client->client_name,
+            'merchantNo'   => $this->merchantId($client),
+            'name'        => $cash['business_name'] ?? $client->client_name,
             'contactPhone' => $cash['phone'] ?? null,
             'email'        => $cash['email'] ?? $client->emailConfiguration?->reply_to_email ?? $client->account?->email,
             'city'         => $cash['city'] ?? null,
@@ -342,19 +346,15 @@ class TerminalHubController extends Controller
         ], static fn ($v) => $v !== null && $v !== ''));
     }
 
-    /** A MID already saved on one of the client's gateways, if any. */
-    private function gatewayMid(Client $client): ?string
+    /**
+     * The MID sent to TerminalHub: the client's SimpHub client ID (the ID shown under the
+     * client's name on the client list), or null if it isn't text TerminalHub accepts.
+     */
+    private function merchantId(Client $client): ?string
     {
-        foreach ((array) ($client->gateway_credentials ?? []) as $creds) {
-            foreach (['mid', 'merchant_id', 'mid_identifier'] as $key) {
-                $value = is_array($creds) ? trim((string) ($creds[$key] ?? '')) : '';
-                if ($value !== '' && preg_match('/^\d{6,20}$/', $value)) {
-                    return $value;
-                }
-            }
-        }
+        $id = trim((string) $client->pms_client_id);
 
-        return null;
+        return $id !== '' && strlen($id) <= 50 && ! TerminalHubClient::hasForbiddenText($id) ? $id : null;
     }
 
     /** Trims every value; blank becomes null. */
