@@ -50,10 +50,27 @@ class TerminalHubClient
 
     public const FORBIDDEN_CHARS = ['"', '\\', '<', '>', '&', '=', "'"];
 
-    /** Merchant and terminal fields TerminalHub accepts; anything else would be a 400. */
-    public const MERCHANT_FIELDS = ['merchantNo', 'name', 'contactName', 'contactPhone', 'email', 'city', 'postCode', 'address', 'registerAddress', 'customParameters'];
+    /** Merchant and terminal fields TerminalHub accepts (its OpenAPI spec); anything else is a 400. */
+    public const MERCHANT_FIELDS = ['merchantNo', 'name', 'contactName', 'contactPhone', 'email', 'areaCode', 'postCode', 'city', 'address', 'registerAddress', 'taxNo', 'remark', 'customParameters'];
 
-    public const TERMINAL_FIELDS = ['terminalNo', 'sn'];
+    public const TERMINAL_FIELDS = ['terminalNo', 'sn', 'customParameters'];
+
+    // Formats from TerminalHub's OpenAPI spec (GET {base}/v1/openapi.json).
+    public const MID_PATTERN = '/^[A-Za-z0-9_-]{1,20}$/';
+
+    public const TID_PATTERN = '/^[A-Za-z0-9_-]{1,10}$/';
+
+    public const SN_PATTERN = '/^[A-Za-z0-9]{1,20}$/';
+
+    public const KEY_PATTERN = '/^[A-Za-z0-9\-_.:]{8,100}$/';
+
+    /** Devices per page of GET /v1/devices (TerminalHub's maximum), and how many pages to read. */
+    private const DEVICE_PAGE_SIZE = 100;
+
+    private const DEVICE_MAX_PAGES = 20;
+
+    /** How long the available-device list is reused before asking TerminalHub again. */
+    private const DEVICE_CACHE_SECONDS = 120;
 
     /** TerminalHub stops a provisioning call itself at 75s; wait a little longer than that. */
     private const DEFAULT_TIMEOUT_SECONDS = 90;
@@ -220,9 +237,18 @@ class TerminalHubClient
         $replayed = strtolower((string) $response->header('Idempotent-Replayed')) === 'true';
 
         if ($response->successful()) {
-            $state = strtolower((string) ($json['status'] ?? ''));
+            // TerminalHub answers {"provisioning": {"status": "running|completed|failed", ...}, "merchant": ...}.
+            $state = strtolower((string) ($json['provisioning']['status'] ?? $json['status'] ?? ''));
 
-            // A 2xx that says it didn't complete is treated like a part-way failure: resend to finish.
+            if ($state === 'failed') {
+                $error = $json['provisioning']['error'] ?? null;
+
+                return $this->result(self::OUTCOME_FAILED, $status, $json,
+                    'TerminalHub could not finish provisioning'.(is_array($error) ? ': '.($error['message'] ?? '').' ['.($error['code'] ?? '').']' : '.'),
+                    retryable: true, replayed: $replayed);
+            }
+
+            // A 2xx that hasn't completed yet (running) is not confirmed: resend to finish.
             if ($state !== '' && $state !== 'completed') {
                 return $this->result(self::OUTCOME_UNKNOWN, $status, $json,
                     "TerminalHub answered with status \"{$state}\" instead of completed. Click Provision again (without changing anything) to finish it.",
@@ -238,7 +264,9 @@ class TerminalHubClient
             'body'            => mb_substr($response->body(), 0, 2000),
         ]);
 
-        if ($status === 409 || $code === 'idempotency_in_progress') {
+        // A 409 is usually "device, TID or terminal is taken" (a real failure); only this code
+        // means the same request is still running.
+        if ($code === 'idempotency_in_progress') {
             return $this->result(self::OUTCOME_UNKNOWN, $status, $json,
                 'TerminalHub is still working on this request. Wait a minute, then click Provision again (without changing anything) to see the result.',
                 retryable: true);
@@ -257,6 +285,79 @@ class TerminalHubClient
     }
 
     /**
+     * Devices in the distributor account that are not bound to a terminal yet, i.e. the
+     * serial numbers provisioning can use (GET /v1/devices, read page by page). TerminalHub
+     * rejects any other SN at check_device, so the form offers only these.
+     *
+     * @return array{ok: bool, devices: list<array{sn: string, model: ?string, online: ?bool}>, total: ?int, truncated: bool, error: ?string}
+     */
+    public function availableDevices(bool $fresh = false): array
+    {
+        $cacheKey = $this->deviceCacheKey();
+        if (! $fresh && is_array($cached = Cache::get($cacheKey))) {
+            return $cached;
+        }
+
+        $devices = [];
+        $total   = null;
+        $pages   = 1;
+
+        try {
+            for ($page = 1; $page <= min($pages, self::DEVICE_MAX_PAGES); $page++) {
+                $path     = '/v1/devices?page='.$page.'&pageSize='.self::DEVICE_PAGE_SIZE;
+                $response = $this->get($path, $this->accessToken());
+                if ($response->status() === 401) {
+                    $response = $this->get($path, $this->accessToken(fresh: true));
+                }
+
+                $json = $response->json();
+                if (! $response->successful() || ! is_array($json) || ! is_array($json['items'] ?? null)) {
+                    $status = $response->status();
+
+                    return ['ok' => false, 'devices' => [], 'total' => null, 'truncated' => false, 'error' => match (true) {
+                        $status === 403 => 'SimpHub\'s TerminalHub client is not allowed to list devices (it needs the devices:read scope).',
+                        $status === 429 => 'TerminalHub is receiving too many requests. Wait a minute and reload.',
+                        default         => 'Could not load the device list: '.self::errorMessage(is_array($json) ? $json : null, $status, $response->body()),
+                    }];
+                }
+
+                $total = isset($json['total']) ? (int) $json['total'] : $total;
+                $pages = max(1, (int) ($json['totalPages'] ?? 1));
+
+                foreach ($json['items'] as $item) {
+                    $sn = is_array($item) ? trim((string) ($item['sn'] ?? '')) : '';
+                    // Free = not bound to any terminal.
+                    if ($sn !== '' && ($item['terminalNo'] ?? null) === null) {
+                        $devices[] = ['sn' => $sn, 'model' => $item['model'] ?? null, 'online' => $item['online'] ?? null];
+                    }
+                }
+            }
+        } catch (TerminalHubAuthException $e) {
+            return ['ok' => false, 'devices' => [], 'total' => null, 'truncated' => false, 'error' => $e->getMessage()];
+        } catch (ConnectionException) {
+            return ['ok' => false, 'devices' => [], 'total' => null, 'truncated' => false, 'error' => 'Could not reach TerminalHub to load the device list.'];
+        }
+
+        usort($devices, static fn ($a, $b) => strnatcasecmp($a['sn'], $b['sn']));
+
+        $result = ['ok' => true, 'devices' => $devices, 'total' => $total, 'truncated' => $pages > self::DEVICE_MAX_PAGES, 'error' => null];
+        Cache::put($cacheKey, $result, self::DEVICE_CACHE_SECONDS);
+
+        return $result;
+    }
+
+    /** Drop the cached device list (after provisioning binds some of them). */
+    public function forgetAvailableDevices(): void
+    {
+        Cache::forget($this->deviceCacheKey());
+    }
+
+    private function deviceCacheKey(): string
+    {
+        return 'terminalhub:available-devices:'.sha1($this->baseUrl().'|'.config('services.terminalhub.client_id'));
+    }
+
+    /**
      * GET /v1/devices/{sn}: what TerminalHub knows about one device in the distributor's
      * inventory (state, model, apps, binding). Read-only; needs the devices:read scope.
      *
@@ -265,8 +366,8 @@ class TerminalHubClient
     public function device(string $sn): array
     {
         $sn = trim($sn);
-        if ($sn === '' || strlen($sn) > 100 || self::hasForbiddenText($sn)) {
-            return ['ok' => false, 'status' => null, 'device' => null, 'error' => 'That is not a valid serial number.'];
+        if (! preg_match(self::SN_PATTERN, $sn)) {
+            return ['ok' => false, 'status' => null, 'device' => null, 'error' => 'That is not a valid serial number (up to 20 letters and digits).'];
         }
 
         $path = '/v1/devices/'.rawurlencode($sn);
@@ -390,14 +491,25 @@ class TerminalHubClient
     /** @throws InvalidArgumentException */
     private function assertValidRequest(array $body, string $key): void
     {
-        $length = strlen($key);
-        if ($length < self::KEY_MIN || $length > self::KEY_MAX || ! preg_match(self::TEXT_PATTERN, $key)) {
-            throw new InvalidArgumentException('TerminalHub Idempotency-Key must be 8–100 printable ASCII characters.');
+        if (! preg_match(self::KEY_PATTERN, $key)) {
+            throw new InvalidArgumentException('TerminalHub Idempotency-Key must be 8–100 of A-Z a-z 0-9 - _ . :');
         }
 
         $terminals = $body['terminals'] ?? [];
         if (! is_array($terminals) || $terminals === [] || count($terminals) > self::MAX_TERMINALS) {
             throw new InvalidArgumentException('TerminalHub takes 1 to '.self::MAX_TERMINALS.' terminals per request.');
+        }
+
+        if (! preg_match(self::MID_PATTERN, (string) ($body['merchant']['merchantNo'] ?? ''))) {
+            throw new InvalidArgumentException('TerminalHub merchantNo must be 1–20 of A-Z a-z 0-9 - _');
+        }
+        foreach ($terminals as $t) {
+            if (! preg_match(self::TID_PATTERN, (string) ($t['terminalNo'] ?? ''))) {
+                throw new InvalidArgumentException('TerminalHub terminalNo must be 1–10 of A-Z a-z 0-9 - _');
+            }
+            if (isset($t['sn']) && ! preg_match(self::SN_PATTERN, (string) $t['sn'])) {
+                throw new InvalidArgumentException('TerminalHub sn must be 1–20 letters and digits.');
+            }
         }
 
         $unknown = array_merge(
