@@ -6,6 +6,7 @@ use App\Enums\UserRole;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Modules\Inbound\Models\Client;
@@ -23,7 +24,79 @@ class TerminalHubProvisioningTest extends TestCase
     {
         parent::setUp();
 
-        config(['services.terminalhub' => ['base_url' => self::BASE, 'token' => 'test-token', 'timeout' => 5]]);
+        config(['services.terminalhub' => ['base_url' => self::BASE, 'client_id' => 'simphub-id', 'client_secret' => 'simphub-secret', 'timeout' => 5]]);
+        Cache::flush();
+    }
+
+    /** TerminalHub's token endpoint, plus the given provisioning response(s). */
+    private function fakeTerminalHub($provisioning, string $token = 'test-token'): void
+    {
+        Http::fake([
+            self::BASE.'/oauth/token'     => Http::response(['access_token' => $token, 'token_type' => 'Bearer', 'expires_in' => 3600]),
+            self::BASE.'/v1/provisioning' => $provisioning,
+        ]);
+    }
+
+    private function provisioningRequests(): array
+    {
+        return Http::recorded(fn (HttpRequest $r) => str_ends_with($r->url(), '/v1/provisioning'))->values()->all();
+    }
+
+    public function test_token_comes_from_client_credentials_and_is_reused(): void
+    {
+        $this->fakeTerminalHub(Http::response(['ok' => true], 201));
+        $client = $this->client();
+        $admin  = $this->user(UserRole::Admin);
+
+        $this->actingAs($admin)->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('k1'))->assertSessionHas('success');
+        $this->actingAs($admin)->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('k2'))->assertSessionHas('success');
+
+        $tokenRequests = Http::recorded(fn (HttpRequest $r) => str_ends_with($r->url(), '/oauth/token'));
+        $this->assertCount(1, $tokenRequests, 'The token is cached between calls.');
+
+        [$request] = $tokenRequests->first();
+        $this->assertSame('POST', $request->method());
+        $this->assertTrue($request->hasHeader('Authorization', 'Basic '.base64_encode('simphub-id:simphub-secret')));
+        $this->assertSame('client_credentials', $request['grant_type']);
+        $this->assertCount(2, $this->provisioningRequests());
+    }
+
+    public function test_an_expired_token_is_renewed_and_the_same_request_sent_again(): void
+    {
+        Http::fake([
+            self::BASE.'/oauth/token'     => Http::sequence()
+                ->push(['access_token' => 'old-token', 'expires_in' => 3600])
+                ->push(['access_token' => 'new-token', 'expires_in' => 3600]),
+            self::BASE.'/v1/provisioning' => Http::sequence()
+                ->push(['message' => 'Token expired'], 401)
+                ->push(['ok' => true], 201),
+        ]);
+        $client = $this->client();
+
+        $this->actingAs($this->user(UserRole::Admin))
+            ->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-renew'))
+            ->assertSessionHas('success');
+
+        $sent = $this->provisioningRequests();
+        $this->assertCount(2, $sent);
+        $this->assertTrue($sent[0][0]->hasHeader('Authorization', 'Bearer old-token'));
+        $this->assertTrue($sent[1][0]->hasHeader('Authorization', 'Bearer new-token'));
+        $this->assertTrue($sent[1][0]->hasHeader('Idempotency-Key', 'key-renew'));
+        $this->assertTrue(TerminalProvisioning::query()->sole()->succeeded());
+    }
+
+    public function test_wrong_client_credentials_explain_and_send_nothing(): void
+    {
+        Http::fake([self::BASE.'/oauth/token' => Http::response(['error' => 'invalid_client'], 401)]);
+        $client = $this->client();
+
+        $this->actingAs($this->user(UserRole::Admin))
+            ->from(route('inbound.clients.terminals', $client->id))
+            ->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-auth'))
+            ->assertSessionHas('error', "TerminalHub did not accept SimpHub's client ID and secret. Check TERMINALHUB_CLIENT_ID and TERMINALHUB_CLIENT_SECRET.");
+
+        $this->assertSame([], $this->provisioningRequests());
+        $this->assertSame(TerminalProvisioning::STATUS_FAILED, TerminalProvisioning::query()->sole()->status);
     }
 
     public function test_client_list_links_to_manage_terminals(): void
@@ -52,7 +125,7 @@ class TerminalHubProvisioningTest extends TestCase
 
     public function test_provision_posts_the_client_merchant_and_terminals(): void
     {
-        Http::fake([self::BASE.'/v1/provisioning' => Http::response(['id' => 'prov_1', 'status' => 'created'], 201)]);
+        $this->fakeTerminalHub(Http::response(['id' => 'prov_1', 'status' => 'created'], 201));
         $client = $this->client();
 
         $this->actingAs($this->user(UserRole::Admin))
@@ -85,7 +158,7 @@ class TerminalHubProvisioningTest extends TestCase
 
     public function test_rejected_request_shows_the_reason_and_needs_a_new_key(): void
     {
-        Http::fake([self::BASE.'/v1/provisioning' => Http::response(['message' => 'Invalid merchant', 'errors' => ['merchant.merchantNo' => ['Unknown MID']]], 422)]);
+        $this->fakeTerminalHub(Http::response(['message' => 'Invalid merchant', 'errors' => ['merchant.merchantNo' => ['Unknown MID']]], 422));
         $client = $this->client();
 
         $response = $this->actingAs($this->user(UserRole::Admin))
@@ -101,7 +174,7 @@ class TerminalHubProvisioningTest extends TestCase
 
     public function test_server_error_keeps_the_key_so_a_retry_cannot_provision_twice(): void
     {
-        Http::fake([self::BASE.'/v1/provisioning' => Http::sequence()->push('down', 503)->push(['ok' => true], 200)]);
+        $this->fakeTerminalHub(Http::sequence()->push('down', 503)->push(['ok' => true], 200));
         $client = $this->client();
         $admin  = $this->user(UserRole::Admin);
 
@@ -114,7 +187,7 @@ class TerminalHubProvisioningTest extends TestCase
             ->assertSessionHas('success');
 
         // Same key both times, and one row that ends up provisioned.
-        Http::assertSentCount(2);
+        $this->assertCount(2, $this->provisioningRequests());
         $this->assertTrue(TerminalProvisioning::query()->sole()->succeeded());
     }
 
@@ -136,7 +209,7 @@ class TerminalHubProvisioningTest extends TestCase
 
     public function test_not_configured_sends_nothing(): void
     {
-        config(['services.terminalhub.token' => null]);
+        config(['services.terminalhub.client_secret' => null]);
         Http::fake();
         $client = $this->client();
 

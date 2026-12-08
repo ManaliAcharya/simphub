@@ -45,7 +45,7 @@ class TerminalHubController extends Controller
         $client = $this->client($clientId);
 
         if (! $this->terminalHub->isConfigured()) {
-            return back()->withInput()->with('error', 'TerminalHub is not set up. Add TERMINALHUB_BASE_URL and TERMINALHUB_API_TOKEN to the environment.');
+            return back()->withInput()->with('error', 'TerminalHub is not set up. Add TERMINALHUB_BASE_URL, TERMINALHUB_CLIENT_ID and TERMINALHUB_CLIENT_SECRET to the environment.');
         }
 
         $validated = $request->validate([

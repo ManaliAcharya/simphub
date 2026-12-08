@@ -206,9 +206,10 @@ return [
     // TerminalHub: provisions in-person terminals for a client's merchant (POST /v1/provisioning),
     // from the admin panel's Manage Terminals page. The domain differs per environment.
     'terminalhub' => [
-        'base_url' => rtrim((string) env('TERMINALHUB_BASE_URL', 'https://terminalhub.myreporthub.dev'), '/'),
-        'token'    => env('TERMINALHUB_API_TOKEN'),
-        'timeout'  => (int) env('TERMINALHUB_TIMEOUT', 30),
+        'base_url'      => rtrim((string) env('TERMINALHUB_BASE_URL', 'https://terminalhub.myreporthub.dev'), '/'),
+        'client_id'     => env('TERMINALHUB_CLIENT_ID'),
+        'client_secret' => env('TERMINALHUB_CLIENT_SECRET'),
+        'timeout'       => (int) env('TERMINALHUB_TIMEOUT', 30),
     ],
 
     'payment' => [

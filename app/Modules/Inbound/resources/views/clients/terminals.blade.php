@@ -82,8 +82,8 @@
         @endif
         @if (! $configured)
             <div class="alert alert-warn" role="alert">
-                TerminalHub is not set up for this environment. Add <span class="mono">TERMINALHUB_BASE_URL</span> and
-                <span class="mono">TERMINALHUB_API_TOKEN</span> to the environment before provisioning.
+                TerminalHub is not set up for this environment. Add <span class="mono">TERMINALHUB_BASE_URL</span>,
+                <span class="mono">TERMINALHUB_CLIENT_ID</span> and <span class="mono">TERMINALHUB_CLIENT_SECRET</span> to the environment before provisioning.
             </div>
         @endif
         @if ($errors->any())
