@@ -26,14 +26,29 @@ class TerminalHubProvisioningTest extends TestCase
 
         config(['services.terminalhub' => ['base_url' => self::BASE, 'client_id' => 'simphub-id', 'client_secret' => 'simphub-secret', 'timeout' => 5]]);
         Cache::flush();
+        // No test may reach a real TerminalHub: every call must be faked.
+        Http::preventStrayRequests();
     }
 
-    /** TerminalHub's token endpoint, plus the given provisioning response(s). */
-    private function fakeTerminalHub($provisioning, string $token = 'test-token'): void
+    /** TerminalHub's token endpoint, an empty device list, plus the given provisioning response(s). */
+    private function fakeTerminalHub($provisioning, string $token = 'test-token', array $devices = []): void
     {
         Http::fake([
             self::BASE.'/oauth/token'     => Http::response(['access_token' => $token, 'token_type' => 'Bearer', 'expires_in' => 3600]),
             self::BASE.'/v1/provisioning' => $provisioning,
+            self::BASE.'/v1/devices*'     => $this->devicePage($devices),
+        ]);
+    }
+
+    /** One page of GET /v1/devices, shaped like TerminalHub's spec. */
+    private function devicePage(array $items, int $page = 1, int $totalPages = 1)
+    {
+        return Http::response([
+            'page' => $page, 'pageSize' => 100, 'total' => count($items), 'totalPages' => $totalPages,
+            'items' => array_map(fn ($d) => array_merge([
+                'sn' => null, 'model' => 'N96', 'modelId' => 1, 'online' => true, 'lastHeartbeatAt' => null, 'activatedAt' => null,
+                'merchantNo' => null, 'merchantName' => null, 'terminalNo' => null, 'otaVersion' => null,
+            ], $d), $items),
         ]);
     }
 
@@ -112,6 +127,7 @@ class TerminalHubProvisioningTest extends TestCase
 
     public function test_page_prefills_merchant_from_the_client(): void
     {
+        $this->fakeTerminalHub(Http::response([], 500));
         $client = $this->client(['cash_discount_details' => ['phone' => '+15550100', 'city' => 'Austin', 'zip' => '73301', 'address' => '1 Main St']]);
 
         $this->actingAs($this->user(UserRole::Admin))
@@ -240,6 +256,7 @@ class TerminalHubProvisioningTest extends TestCase
 
     public function test_agent_can_only_manage_their_own_clients(): void
     {
+        $this->fakeTerminalHub(Http::response([], 500));
         $agent = $this->user(UserRole::Agent);
         $mine  = $this->client(['agent_id' => $agent->id]);
         $other = $this->client();
@@ -285,12 +302,12 @@ class TerminalHubProvisioningTest extends TestCase
     {
         Http::fake([
             self::BASE.'/oauth/token'         => Http::response(['access_token' => 't', 'expires_in' => 3600]),
-            self::BASE.'/v1/devices/SN-BOUND' => Http::response(['data' => ['sn' => 'SN-BOUND', 'state' => 'bound', 'terminalNo' => '0010', 'merchantNo' => '844696990190']]),
+            self::BASE.'/v1/devices/SNBOUND' => Http::response(['data' => ['sn' => 'SNBOUND', 'state' => 'bound', 'terminalNo' => '0010', 'merchantNo' => '844696990190']]),
         ]);
         $client = $this->client();
 
         $this->actingAs($this->user(UserRole::Admin))
-            ->get(route('inbound.clients.terminals.device', [$client->id, 'sn' => 'SN-BOUND']))
+            ->get(route('inbound.clients.terminals.device', [$client->id, 'sn' => 'SNBOUND']))
             ->assertOk()
             ->assertSee('0010')
             ->assertSee('844696990190')
@@ -331,12 +348,14 @@ class TerminalHubProvisioningTest extends TestCase
 
     public function test_provision_tab_prefills_the_serial_number_from_link_existing(): void
     {
+        $this->fakeTerminalHub(Http::response([], 500), devices: [['sn' => 'N96A2400001'], ['sn' => 'N96A2400002']]);
         $client = $this->client();
 
         $this->actingAs($this->user(UserRole::Admin))
             ->get(route('inbound.clients.terminals', ['client_id' => $client->id, 'sn' => 'N96A2400001']))
             ->assertOk()
-            ->assertSee('name="terminals[0][sn]" value="N96A2400001"', false);
+            ->assertSee('<option value="N96A2400001" selected>', false)
+            ->assertSee('<option value="N96A2400002">', false);
     }
 
     public function test_agent_cannot_look_up_devices_for_another_agents_client(): void
@@ -348,6 +367,117 @@ class TerminalHubProvisioningTest extends TestCase
         Http::assertNothingSent();
     }
 
+    // --- Available devices (GET /v1/devices) -----------------------------------------------------
+
+    public function test_serial_number_is_picked_from_free_devices_across_pages(): void
+    {
+        Http::fake([
+            self::BASE.'/oauth/token'             => Http::response(['access_token' => 't', 'expires_in' => 3600]),
+            self::BASE.'/v1/devices?page=1*'      => $this->devicePage([['sn' => 'N96B0002'], ['sn' => 'N96BOUND1', 'terminalNo' => '0010', 'merchantNo' => 'M1']], 1, 2),
+            self::BASE.'/v1/devices?page=2*'      => $this->devicePage([['sn' => 'N96B0001', 'online' => false, 'model' => 'N86']], 2, 2),
+        ]);
+        $client = $this->client();
+        $admin  = $this->user(UserRole::Admin);
+
+        $html = $this->actingAs($admin)->get(route('inbound.clients.terminals', $client->id))
+            ->assertOk()
+            ->assertSee('2 free devices in your TerminalHub account.')
+            ->assertSee('<option value="">— No device —</option>', false)
+            ->assertSee('<option value="N96B0001">N96B0001 · N86 · offline</option>', false)
+            ->assertSee('<option value="N96B0002">N96B0002 · N96 · online</option>', false)
+            ->getContent();
+        $this->assertStringNotContainsString('<option value="N96BOUND1"', $html, 'A device bound to a terminal is not offered.');
+        $this->assertLessThan(strpos($html, 'N96B0002 ·'), strpos($html, 'N96B0001 ·'), 'Sorted by SN.');
+
+        // Asked page by page with TerminalHub's maximum page size, then reused from the cache.
+        $this->actingAs($admin)->get(route('inbound.clients.terminals', $client->id))->assertOk();
+        $listCalls = Http::recorded(fn (HttpRequest $r) => str_contains($r->url(), '/v1/devices?'));
+        $this->assertCount(2, $listCalls);
+        $this->assertStringContainsString('pageSize=100', $listCalls->first()[0]->url());
+
+        // Refresh asks again.
+        $this->actingAs($admin)->get(route('inbound.clients.terminals', ['client_id' => $client->id, 'refresh' => 1]))->assertOk();
+        $this->assertCount(4, Http::recorded(fn (HttpRequest $r) => str_contains($r->url(), '/v1/devices?')));
+    }
+
+    public function test_when_the_device_list_cannot_load_the_serial_number_can_still_be_typed(): void
+    {
+        Http::fake([
+            self::BASE.'/oauth/token'  => Http::response(['access_token' => 't', 'expires_in' => 3600]),
+            self::BASE.'/v1/devices*'  => Http::response(['error' => ['code' => 'forbidden', 'message' => 'Missing scope']], 403),
+        ]);
+        $client = $this->client();
+
+        $this->actingAs($this->user(UserRole::Admin))->get(route('inbound.clients.terminals', $client->id))
+            ->assertOk()
+            ->assertSee('not allowed to list devices')
+            ->assertSee('name="terminals[0][sn]" value=""', false);
+    }
+
+    // --- TerminalHub's real answer shapes and formats ---------------------------------------------
+
+    public function test_terminalhub_formats_are_checked_before_sending(): void
+    {
+        Http::fake();
+        $client = $this->client();
+        $form   = $this->validForm('key-formats1');
+        $form['merchant']['merchantNo']       = (string) Str::uuid();   // 36 chars: TerminalHub allows 20
+        $form['terminals'][0]['terminalNo']   = 'T000000000001';        // TerminalHub allows 10
+        $form['terminals'][0]['sn']           = 'SN-WITH-DASH';         // letters and digits only
+
+        $this->actingAs($this->user(UserRole::Admin))
+            ->post(route('inbound.clients.terminals.provision', $client->id), $form)
+            ->assertSessionHasErrors([
+                'merchant.merchantNo'    => 'The MID can be up to 20 letters, digits, - or _ (no spaces).',
+                'terminals.0.terminalNo' => 'A TID can be up to 10 letters, digits, - or _ (no spaces).',
+                'terminals.0.sn'         => 'A serial number is up to 20 letters and digits.',
+            ]);
+
+        Http::assertNothingSent();
+    }
+
+    public function test_real_201_answer_is_read_from_provisioning_status(): void
+    {
+        $this->fakeTerminalHub(Http::sequence()
+            ->push(['provisioning' => ['id' => 'prv_1', 'status' => 'running', 'steps' => [], 'error' => null], 'merchant' => null], 201)
+            ->push(['provisioning' => ['id' => 'prv_1', 'status' => 'completed', 'steps' => [], 'error' => null], 'merchant' => ['merchantNo' => '844696990190', 'nexgoMerchantId' => 991]], 201));
+        $client = $this->client();
+        $admin  = $this->user(UserRole::Admin);
+
+        $this->actingAs($admin)->from(route('inbound.clients.terminals', $client->id))
+            ->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-real-201'))
+            ->assertSessionHas('warning');
+        $this->assertTrue(TerminalProvisioning::query()->sole()->unconfirmed());
+
+        $this->actingAs($admin)->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-real-201'))
+            ->assertSessionHas('success');
+        $this->actingAs($admin)->get(route('inbound.clients.terminals', $client->id))->assertSee('NEXGO merchant 991');
+    }
+
+    public function test_device_not_found_and_device_taken_are_failures_not_unconfirmed(): void
+    {
+        $this->fakeTerminalHub(Http::sequence()
+            ->push(['error' => ['code' => 'device_not_found', 'message' => 'No device with serial number Sr123456 in this distributor account.',
+                'details' => ['provisioningId' => 'prv_x', 'failedStep' => 'check_device', 'target' => 'Sr123456']], 'requestId' => 'req_1'], 404)
+            ->push(['error' => ['code' => 'device_bound_elsewhere', 'message' => 'Device is bound to another terminal.'], 'requestId' => 'req_2'], 409));
+        $client = $this->client();
+        $admin  = $this->user(UserRole::Admin);
+
+        $this->actingAs($admin)->from(route('inbound.clients.terminals', $client->id))
+            ->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-notfound'))
+            ->assertSessionHas('error', 'TerminalHub returned 404: No device with serial number Sr123456 in this distributor account. provisioningId: prv_x; failedStep: check_device; target: Sr123456 [device_not_found]')
+            ->assertSessionMissing('warning');
+
+        $form = $this->validForm('key-taken01');
+        $form['terminals'][0]['sn'] = 'FAKEN96000002';
+        $this->actingAs($admin)->from(route('inbound.clients.terminals', $client->id))
+            ->post(route('inbound.clients.terminals.provision', $client->id), $form)
+            ->assertSessionHas('error', fn ($m) => str_contains($m, 'TerminalHub returned 409') && str_contains($m, 'device_bound_elsewhere'))
+            ->assertSessionMissing('warning');
+
+        $this->assertSame(0, TerminalProvisioning::query()->where('status', TerminalProvisioning::STATUS_UNKNOWN)->count());
+    }
+
     // --- API log -------------------------------------------------------------------------------
 
     public function test_every_call_is_logged_with_what_was_sent_and_answered_without_secrets(): void
@@ -355,6 +485,7 @@ class TerminalHubProvisioningTest extends TestCase
         Http::fake([
             self::BASE.'/oauth/token'     => Http::response(['access_token' => 'super-secret-token', 'token_type' => 'Bearer', 'expires_in' => 3600]),
             self::BASE.'/v1/provisioning' => Http::response(['error' => 'invalid_request', 'message' => 'The request is not valid.', 'details' => [['field' => 'merchant.merchantNo', 'message' => 'must be numeric']]], 400),
+            self::BASE.'/v1/devices*'     => $this->devicePage([]),
         ]);
         $client = $this->client();
         $admin  = $this->user(UserRole::Admin);

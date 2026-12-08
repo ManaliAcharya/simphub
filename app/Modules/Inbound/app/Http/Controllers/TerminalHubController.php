@@ -22,13 +22,23 @@ class TerminalHubController extends Controller
 {
     public function __construct(private readonly TerminalHubClient $terminalHub) {}
 
-    /** "Provision new" tab. ?sn= prefills the first terminal's serial number (from "Link existing"). */
+    /**
+     * "Provision new" tab. The serial number is picked from the devices TerminalHub has free in
+     * the distributor account (anything else fails at check_device). ?sn= preselects one
+     * (from "Link existing"); ?refresh=1 reloads the device list instead of the cached copy.
+     */
     public function show(Request $request, string $clientId): View
     {
-        $sn = TerminalHubClient::cleanText((string) $request->query('sn', ''));
+        $client = $this->client($clientId);
+        $sn     = trim((string) $request->query('sn', ''));
 
-        return $this->page($this->client($clientId), [
-            'prefillSn' => $sn !== null && ! TerminalHubClient::hasForbiddenText($sn) ? mb_substr($sn, 0, 100) : '',
+        $devices = $this->terminalHub->isConfigured()
+            ? $this->terminalHub->forClient($client->id)->availableDevices(fresh: $request->boolean('refresh'))
+            : ['ok' => false, 'devices' => [], 'total' => null, 'truncated' => false, 'error' => null];
+
+        return $this->page($client, [
+            'prefillSn' => preg_match(TerminalHubClient::SN_PATTERN, $sn) ? $sn : '',
+            'devices'   => $devices,
         ]);
     }
 
@@ -47,8 +57,8 @@ class TerminalHubController extends Controller
             if ($request->has('sn')) {
                 $lookup['error'] = 'Enter the device serial number (SN).';
             }
-        } elseif (mb_strlen($sn) > 100 || TerminalHubClient::hasForbiddenText($sn)) {
-            $lookup['error'] = 'That is not a valid serial number. Use letters, numbers and simple punctuation only.';
+        } elseif (! preg_match(TerminalHubClient::SN_PATTERN, $sn)) {
+            $lookup['error'] = 'That is not a valid serial number. A serial number is up to 20 letters and digits.';
         } elseif (! $this->terminalHub->isConfigured()) {
             $lookup['error'] = 'TerminalHub is not set up. Add TERMINALHUB_BASE_URL, TERMINALHUB_CLIENT_ID and TERMINALHUB_CLIENT_SECRET to the environment.';
         } else {
@@ -81,6 +91,7 @@ class TerminalHubController extends Controller
             'maxTerminals'   => TerminalHubClient::MAX_TERMINALS,
             'tab'            => 'new',
             'prefillSn'      => '',
+            'devices'        => ['ok' => false, 'devices' => [], 'total' => null, 'truncated' => false, 'error' => null],
             'lookup'         => ['sn' => '', 'error' => null, 'result' => null],
             // Every call made for this client, newest first (TerminalHubClient logs them all).
             'apiLogs'        => TerminalHubApiLog::query()->where('client_id', $client->id)->latest('id')->limit(50)->get(),
@@ -89,8 +100,9 @@ class TerminalHubController extends Controller
 
     /**
      * The device as the page shows it: the main facts first, then everything TerminalHub
-     * returned. TerminalHub's exact field names aren't documented yet, so common spellings
-     * are tried and nothing is hidden.
+     * returned. Fields per TerminalHub's spec: sn, model, online, lastHeartbeatAt,
+     * merchantNo, merchantName, terminalNo, installedApps… A device is free when it has no
+     * terminalNo.
      *
      * @return array{summary: array<string, string>, state: ?string, bound: bool, sn: ?string, details: array<string, string>}
      */
@@ -107,16 +119,19 @@ class TerminalHubController extends Controller
             return null;
         };
 
-        $state = $first(['state', 'status', 'bindState', 'bindingState']);
         $sn    = $first(['sn', 'serialNumber', 'serialNo']);
         $tid   = $first(['terminalNo', 'terminal.terminalNo', 'tid', 'boundTerminalNo']);
+        $state = $first(['state', 'status']) ?? ($tid !== null ? 'Bound' : 'Not bound');
 
         $summary = array_filter([
             'Serial number (SN)' => $sn,
             'Model'              => $first(['model', 'modelName', 'deviceModel', 'model.name']),
             'State'              => $state,
+            'Online'             => $first(['online']),
             'Merchant (MID)'     => $first(['merchantNo', 'merchant.merchantNo', 'merchantId', 'mid']),
+            'Merchant name'      => $first(['merchantName']),
             'Terminal (TID)'     => $tid,
+            'Last heartbeat'     => $first(['lastHeartbeatAt']),
         ], static fn ($v) => $v !== null);
 
         $details = [];
@@ -162,24 +177,28 @@ class TerminalHubController extends Controller
         };
 
         $validated = $request->validate([
-            'idempotency_key'          => ['required', 'string', 'min:'.TerminalHubClient::KEY_MIN, 'max:'.TerminalHubClient::KEY_MAX],
-            'merchant.merchantNo'      => ['required', 'string', 'max:50', $plainText],
-            'merchant.name'            => ['required', 'string', 'max:255', $plainText],
-            'merchant.contactName'     => ['nullable', 'string', 'max:255', $plainText],
+            'idempotency_key'          => ['required', 'string', 'regex:'.TerminalHubClient::KEY_PATTERN],
+            'merchant.merchantNo'      => ['required', 'string', 'regex:'.TerminalHubClient::MID_PATTERN],
+            'merchant.name'            => ['required', 'string', 'max:100', $plainText],
+            'merchant.contactName'     => ['nullable', 'string', 'max:100', $plainText],
             'merchant.contactPhone'    => ['nullable', 'string', 'max:30', $plainText],
-            'merchant.email'           => ['nullable', 'email', 'max:255', $plainText],
+            'merchant.email'           => ['nullable', 'email', 'max:100', $plainText],
             'merchant.city'            => ['nullable', 'string', 'max:100', $plainText],
             'merchant.postCode'        => ['nullable', 'string', 'max:20', $plainText],
             'merchant.address'         => ['nullable', 'string', 'max:255', $plainText],
             'merchant.registerAddress' => ['nullable', 'string', 'max:255', $plainText],
             'terminals'                => ['required', 'array', 'min:1', 'max:'.TerminalHubClient::MAX_TERMINALS],
-            'terminals.*.terminalNo'   => ['required', 'string', 'max:50', 'distinct:ignore_case', $plainText],
-            'terminals.*.sn'           => ['nullable', 'string', 'max:100', 'distinct:ignore_case', $plainText],
+            'terminals.*.terminalNo'   => ['required', 'string', 'regex:'.TerminalHubClient::TID_PATTERN, 'distinct:ignore_case'],
+            'terminals.*.sn'           => ['nullable', 'string', 'regex:'.TerminalHubClient::SN_PATTERN, 'distinct:ignore_case'],
         ], [
             'terminals.max'                   => 'TerminalHub takes at most '.TerminalHubClient::MAX_TERMINALS.' terminals at a time. Provision the rest in a second request.',
             'terminals.*.terminalNo.required' => 'Each terminal needs a terminal number (TID).',
             'terminals.*.terminalNo.distinct' => 'The same terminal number is entered twice.',
             'terminals.*.sn.distinct'         => 'The same serial number is entered twice.',
+            'merchant.merchantNo.regex'       => 'The MID can be up to 20 letters, digits, - or _ (no spaces).',
+            'terminals.*.terminalNo.regex'    => 'A TID can be up to 10 letters, digits, - or _ (no spaces).',
+            'terminals.*.sn.regex'            => 'A serial number is up to 20 letters and digits.',
+            'idempotency_key.regex'           => 'Please reload the page and submit again.',
         ], [
             'merchant.merchantNo' => 'Merchant ID (MID)',
             'merchant.name'       => 'merchant name',
@@ -208,6 +227,9 @@ class TerminalHubController extends Controller
         $key         = $this->idempotencyKeyFor($client, $validated['idempotency_key'], $externalRef, $merchant, $terminals);
 
         $result = $this->terminalHub->forClient($client->id)->provision($body, $key);
+
+        // Devices may now be bound: the next page load asks TerminalHub for a fresh list.
+        $this->terminalHub->forgetAvailableDevices();
 
         $status = match ($result['outcome']) {
             TerminalHubClient::OUTCOME_SUCCESS => TerminalProvisioning::STATUS_SUCCESS,

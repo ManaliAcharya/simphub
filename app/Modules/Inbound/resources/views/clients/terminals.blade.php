@@ -64,6 +64,12 @@
         .mode-tab:focus-visible { outline: 3px solid rgba(37, 99, 235, .35); outline-offset: 2px; }
         .mode-tab[aria-current="page"] { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
 
+        .th-field select { width: 100%; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 8px; font: inherit; font-size: 14px; box-sizing: border-box; background: #fff; color: #111827; }
+        .th-field select:focus { outline: none; border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, .15); }
+        .th-field select[aria-invalid="true"] { border-color: #dc2626; }
+        .device-count { font-size: 13px; color: #374151; margin: 0 0 12px; }
+        .device-count a { color: #2563eb; margin-left: 6px; }
+
         .lookup-form { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
         .device-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px 20px; margin: 0; }
         .device-summary dt { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: #6b7280; margin-bottom: 4px; }
@@ -128,7 +134,7 @@
                 <form method="GET" action="{{ route('inbound.clients.terminals.device', $client->id) }}" class="lookup-form" role="search">
                     <div class="th-field" style="flex:1;">
                         <label for="lookup-sn">Serial number (SN) <span class="req" aria-hidden="true">*</span></label>
-                        <input type="text" id="lookup-sn" name="sn" value="{{ $lookup['sn'] }}" required maxlength="100" autocomplete="off" spellcheck="false"
+                        <input type="text" id="lookup-sn" name="sn" value="{{ $lookup['sn'] }}" required maxlength="20" autocomplete="off" spellcheck="false"
                             aria-invalid="{{ $lookup['error'] && ! $lookup['result'] && $lookup['sn'] === '' ? 'true' : 'false' }}"
                             @if ($lookup['error']) aria-describedby="lookup-error" @endif>
                     </div>
@@ -258,7 +264,40 @@
             {{-- Terminals --}}
             <div class="section-box">
                 <span class="section-legend">Terminals</span>
-                <p class="section-note">Enter each terminal's number (TID). Add the device serial number if the device is in hand; a terminal can be provisioned without one. Up to {{ $maxTerminals }} terminals per request.</p>
+                <p class="section-note">Enter each terminal's number (TID: up to 10 letters, digits, - or _) and pick its device. Only devices that are in your TerminalHub distributor account and not bound to a terminal are listed; a terminal can also be provisioned with no device. Up to {{ $maxTerminals }} terminals per request.</p>
+
+                @php
+                    // Free devices from TerminalHub (GET /v1/devices, terminalNo empty).
+                    $deviceList = $devices['ok'] ? $devices['devices'] : [];
+                    $snOptions = function (?string $selected) use ($deviceList): string {
+                        $html  = '<option value="">— No device —</option>';
+                        $found = false;
+                        foreach ($deviceList as $d) {
+                            $isSelected = $selected !== null && strcasecmp($selected, $d['sn']) === 0;
+                            $found = $found || $isSelected;
+                            $label = $d['sn'].($d['model'] ? ' · '.$d['model'] : '').($d['online'] === null ? '' : ($d['online'] ? ' · online' : ' · offline'));
+                            $html .= '<option value="'.e($d['sn']).'"'.($isSelected ? ' selected' : '').'>'.e($label).'</option>';
+                        }
+                        // Keep a value the admin already chose even if it is no longer listed.
+                        if ($selected !== null && $selected !== '' && ! $found) {
+                            $html .= '<option value="'.e($selected).'" selected>'.e($selected.' · not in the free device list').'</option>';
+                        }
+
+                        return $html;
+                    };
+                @endphp
+
+                @if ($devices['ok'])
+                    <p class="device-count" role="status">
+                        {{ count($deviceList) }} free {{ \Illuminate\Support\Str::plural('device', count($deviceList)) }} in your TerminalHub account{{ $devices['truncated'] ? ' (first '.(20 * 100).' devices checked)' : '' }}.
+                        <a href="{{ route('inbound.clients.terminals', ['client_id' => $client->id, 'refresh' => 1]) }}">Refresh list</a>
+                    </p>
+                @elseif ($devices['error'])
+                    <div class="alert alert-warn" role="alert" style="margin-bottom:12px;">
+                        {{ $devices['error'] }} You can still type a serial number, but TerminalHub only accepts devices in your distributor account.
+                        <a href="{{ route('inbound.clients.terminals', ['client_id' => $client->id, 'refresh' => 1]) }}">Try again</a>
+                    </div>
+                @endif
 
                 <div id="terminal-rows">
                     @foreach ($oldTerminals as $i => $terminal)
@@ -269,8 +308,12 @@
                                 @error("terminals.$i.terminalNo") <div class="error">{{ $message }}</div> @enderror
                             </div>
                             <div class="th-field">
-                                <label for="sn-{{ $i }}">Serial number (SN)</label>
-                                <input type="text" id="sn-{{ $i }}" name="terminals[{{ $i }}][sn]" value="{{ $terminal['sn'] ?? '' }}" autocomplete="off" aria-invalid="{{ $invalid("terminals.$i.sn") }}">
+                                <label for="sn-{{ $i }}">Device serial number (SN)</label>
+                                @if ($devices['ok'])
+                                    <select id="sn-{{ $i }}" name="terminals[{{ $i }}][sn]" aria-invalid="{{ $invalid("terminals.$i.sn") }}">{!! $snOptions($terminal['sn'] ?? null) !!}</select>
+                                @else
+                                    <input type="text" id="sn-{{ $i }}" name="terminals[{{ $i }}][sn]" value="{{ $terminal['sn'] ?? '' }}" maxlength="20" autocomplete="off" spellcheck="false" aria-invalid="{{ $invalid("terminals.$i.sn") }}">
+                                @endif
                                 @error("terminals.$i.sn") <div class="error">{{ $message }}</div> @enderror
                             </div>
                             <button type="button" class="action-btn remove" onclick="removeTerminal(this)" aria-label="Remove this terminal">Remove</button>
@@ -416,8 +459,12 @@
                 <input type="text" data-name="terminalNo" required autocomplete="off">
             </div>
             <div class="th-field">
-                <label data-for="sn">Serial number (SN)</label>
-                <input type="text" data-name="sn" autocomplete="off">
+                <label data-for="sn">Device serial number (SN)</label>
+                @if ($devices['ok'])
+                    <select data-name="sn">{!! $snOptions(null) !!}</select>
+                @else
+                    <input type="text" data-name="sn" maxlength="20" autocomplete="off" spellcheck="false">
+                @endif
             </div>
             <button type="button" class="action-btn remove" onclick="removeTerminal(this)" aria-label="Remove this terminal">Remove</button>
         </div>
@@ -439,7 +486,7 @@
             }
             const row = document.getElementById('terminal-row-template').content.firstElementChild.cloneNode(true);
             const i = terminalIndex++;
-            row.querySelectorAll('input[data-name]').forEach(function (input) {
+            row.querySelectorAll('[data-name]').forEach(function (input) {
                 const field = input.dataset.name;
                 input.id = field + '-' + i;
                 input.name = 'terminals[' + i + '][' + field + ']';
@@ -455,7 +502,7 @@
         function removeTerminal(button) {
             const rows = document.querySelectorAll('#terminal-rows .terminal-row');
             if (rows.length <= 1) {
-                rows[0].querySelectorAll('input').forEach(function (input) { input.value = ''; });
+                rows[0].querySelectorAll('input, select').forEach(function (field) { field.value = ''; });
                 return;
             }
             button.closest('.terminal-row').remove();
