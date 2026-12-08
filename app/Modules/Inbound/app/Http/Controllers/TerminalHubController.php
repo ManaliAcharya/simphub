@@ -163,7 +163,8 @@ class TerminalHubController extends Controller
 
         $validated = $request->validate([
             'idempotency_key'          => ['required', 'string', 'min:'.TerminalHubClient::KEY_MIN, 'max:'.TerminalHubClient::KEY_MAX],
-            'merchant.name'          => ['required', 'string', 'max:255', $plainText],
+            'merchant.merchantNo'      => ['required', 'string', 'max:50', $plainText],
+            'merchant.name'            => ['required', 'string', 'max:255', $plainText],
             'merchant.contactName'     => ['nullable', 'string', 'max:255', $plainText],
             'merchant.contactPhone'    => ['nullable', 'string', 'max:30', $plainText],
             'merchant.email'           => ['nullable', 'email', 'max:255', $plainText],
@@ -180,17 +181,13 @@ class TerminalHubController extends Controller
             'terminals.*.terminalNo.distinct' => 'The same terminal number is entered twice.',
             'terminals.*.sn.distinct'         => 'The same serial number is entered twice.',
         ], [
+            'merchant.merchantNo' => 'Merchant ID (MID)',
             'merchant.name'       => 'merchant name',
             'merchant.email'      => 'email',
         ]);
 
-        // The MID is always the client's SimpHub client ID; whatever the form sends is ignored.
-        $mid = $this->merchantId($client);
-        if ($mid === null) {
-            return back()->withInput()->with('error', 'This client has no SimpHub client ID that TerminalHub can take as the MID, so it cannot be provisioned.');
-        }
-
-        $merchant  = ['merchantNo' => $mid] + $this->clean($validated['merchant']);
+        // The MID is what the admin typed (from the merchant's VAR sheet).
+        $merchant  = $this->clean($validated['merchant']);
         $merchant['registerAddress'] ??= $merchant['address'] ?? null;
         $merchant  = array_filter($merchant, static fn ($v) => $v !== null);
         $terminals = array_values(array_map(
@@ -327,37 +324,26 @@ class TerminalHubController extends Controller
 
     /**
      * The merchant details to start from: the last successful provisioning (so a second
-     * terminal needs no retyping), else what SimpHub has on the client.
+     * terminal needs no retyping), else what SimpHub has on the client. The MID is never
+     * filled in: the admin enters it from the merchant's VAR sheet each time.
      */
     private function merchantDefaults(Client $client, ?TerminalProvisioning $last): array
     {
         if ($last) {
-            return array_merge((array) $last->merchant, ['merchantNo' => $this->merchantId($client)]);
+            return array_diff_key((array) $last->merchant, ['merchantNo' => true]);
         }
 
         $cash = (array) ($client->cash_discount_details ?? []);
 
         // Written the way TerminalHub takes it ("&" as "and"), so the admin sees what is sent.
         return array_map(static fn ($v) => TerminalHubClient::cleanText((string) $v), array_filter([
-            'merchantNo'   => $this->merchantId($client),
-            'name'        => $cash['business_name'] ?? $client->client_name,
+            'name'         => $cash['business_name'] ?? $client->client_name,
             'contactPhone' => $cash['phone'] ?? null,
             'email'        => $cash['email'] ?? $client->emailConfiguration?->reply_to_email ?? $client->account?->email,
             'city'         => $cash['city'] ?? null,
             'postCode'     => $cash['zip'] ?? null,
             'address'      => $cash['address'] ?? null,
         ], static fn ($v) => $v !== null && $v !== ''));
-    }
-
-    /**
-     * The MID sent to TerminalHub: the client's SimpHub client ID (the ID shown under the
-     * client's name on the client list), or null if it isn't text TerminalHub accepts.
-     */
-    private function merchantId(Client $client): ?string
-    {
-        $id = trim((string) $client->pms_client_id);
-
-        return $id !== '' && strlen($id) <= 50 && ! TerminalHubClient::hasForbiddenText($id) ? $id : null;
     }
 
     /** Trims every value; blank becomes null. */

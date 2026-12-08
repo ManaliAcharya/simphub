@@ -205,10 +205,11 @@
 
                 <div class="field-grid">
                     <div class="th-field">
-                        <label for="merchantNo">Merchant ID (MID)</label>
-                        {{-- Always the client's SimpHub client ID; not submitted, the server sets it. --}}
-                        <input type="text" id="merchantNo" value="{{ $merchant['merchantNo'] ?? '' }}" readonly class="mono" aria-describedby="merchantNo-hint">
-                        <div class="hint" id="merchantNo-hint">This client's SimpHub client ID, sent to TerminalHub as the MID.</div>
+                        <label for="merchantNo">Merchant ID (MID) <span class="req" aria-hidden="true">*</span></label>
+                        <input type="text" id="merchantNo" name="merchant[merchantNo]" value="{{ $m('merchantNo') }}" required autocomplete="off" spellcheck="false"
+                            aria-describedby="merchantNo-hint{{ $errors->has('merchant.merchantNo') ? ' merchantNo-error' : '' }}" aria-invalid="{{ $invalid('merchant.merchantNo') }}">
+                        <div class="hint" id="merchantNo-hint">From the merchant's VAR sheet.</div>
+                        @error('merchant.merchantNo') <div class="error" id="merchantNo-error">{{ $message }}</div> @enderror
                     </div>
                     <div class="th-field">
                         <label for="merchantName">Merchant name <span class="req" aria-hidden="true">*</span></label>
