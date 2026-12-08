@@ -48,8 +48,8 @@ class TerminalHubProvisioningTest extends TestCase
         $client = $this->client();
         $admin  = $this->user(UserRole::Admin);
 
-        $this->actingAs($admin)->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('k1'))->assertSessionHas('success');
-        $this->actingAs($admin)->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('k2'))->assertSessionHas('success');
+        $this->actingAs($admin)->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-00001'))->assertSessionHas('success');
+        $this->actingAs($admin)->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-00002'))->assertSessionHas('success');
 
         $tokenRequests = Http::recorded(fn (HttpRequest $r) => str_ends_with($r->url(), '/oauth/token'));
         $this->assertCount(1, $tokenRequests, 'The token is cached between calls.');
@@ -125,12 +125,12 @@ class TerminalHubProvisioningTest extends TestCase
 
     public function test_provision_posts_the_client_merchant_and_terminals(): void
     {
-        $this->fakeTerminalHub(Http::response(['id' => 'prov_1', 'status' => 'created'], 201));
+        $this->fakeTerminalHub(Http::response(['id' => 'prov_1', 'status' => 'completed'], 201));
         $client = $this->client();
 
         $this->actingAs($this->user(UserRole::Admin))
             ->post(route('inbound.clients.terminals.provision', $client->id), [
-                'idempotency_key' => 'key-123',
+                'idempotency_key' => 'key-00123',
                 'merchant'        => ['merchantNo' => '844696990190', 'name' => 'Corner Cafe', 'email' => 'pat@example.com', 'address' => '1 Main St', 'city' => ' Austin '],
                 'terminals'       => [['terminalNo' => 'T0001', 'sn' => 'FAKEN96000001'], ['terminalNo' => 'T0002', 'sn' => '']],
             ])
@@ -141,7 +141,7 @@ class TerminalHubProvisioningTest extends TestCase
             return $request->url() === self::BASE.'/v1/provisioning'
                 && $request->method() === 'POST'
                 && $request->hasHeader('Authorization', 'Bearer test-token')
-                && $request->hasHeader('Idempotency-Key', 'key-123')
+                && $request->hasHeader('Idempotency-Key', 'key-00123')
                 && $request['externalRef'] === $client->pms_client_id
                 && $request['merchant'] === [
                     'merchantNo' => '844696990190', 'name' => 'Corner Cafe', 'email' => 'pat@example.com',
@@ -163,7 +163,7 @@ class TerminalHubProvisioningTest extends TestCase
 
         $response = $this->actingAs($this->user(UserRole::Admin))
             ->from(route('inbound.clients.terminals', $client->id))
-            ->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-422'));
+            ->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-00422'));
 
         $response->assertRedirect(route('inbound.clients.terminals', $client->id))
             ->assertSessionHas('error', 'TerminalHub returned 422: Invalid merchant merchant.merchantNo: Unknown MID')
@@ -198,7 +198,7 @@ class TerminalHubProvisioningTest extends TestCase
 
         $this->actingAs($this->user(UserRole::Admin))
             ->post(route('inbound.clients.terminals.provision', $client->id), [
-                'idempotency_key' => 'k',
+                'idempotency_key' => 'key-0000k',
                 'merchant'        => ['merchantNo' => '', 'name' => ''],
                 'terminals'       => [['terminalNo' => '', 'sn' => 'SN1'], ['terminalNo' => 'T1', 'sn' => 'sn1']],
             ])
@@ -214,7 +214,7 @@ class TerminalHubProvisioningTest extends TestCase
         $client = $this->client();
 
         $this->actingAs($this->user(UserRole::Admin))
-            ->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('k'))
+            ->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-0000k'))
             ->assertSessionHas('error');
 
         Http::assertNothingSent();
@@ -228,12 +228,284 @@ class TerminalHubProvisioningTest extends TestCase
 
         $this->actingAs($agent)->get(route('inbound.clients.terminals', $mine->id))->assertOk();
         $this->actingAs($agent)->get(route('inbound.clients.terminals', $other->id))->assertNotFound();
-        $this->actingAs($agent)->post(route('inbound.clients.terminals.provision', $other->id), $this->validForm('k'))->assertNotFound();
+        $this->actingAs($agent)->post(route('inbound.clients.terminals.provision', $other->id), $this->validForm('key-0000k'))->assertNotFound();
     }
 
     public function test_guest_is_sent_to_login(): void
     {
         $this->get(route('inbound.clients.terminals', $this->client()->id))->assertRedirect();
+    }
+
+    // --- Link existing (GET /v1/devices/{sn}) ------------------------------------------------
+
+    public function test_link_existing_looks_up_the_device_and_shows_it(): void
+    {
+        Http::fake([
+            self::BASE.'/oauth/token'                => Http::response(['access_token' => 'test-token', 'expires_in' => 3600]),
+            self::BASE.'/v1/devices/N96A2400001'     => Http::response(['sn' => 'N96A2400001', 'model' => 'N96', 'state' => 'unbound', 'apps' => [['name' => 'Pay']]]),
+        ]);
+        $client = $this->client();
+
+        $response = $this->actingAs($this->user(UserRole::Admin))
+            ->get(route('inbound.clients.terminals.device', [$client->id, 'sn' => ' N96A2400001 ']));
+
+        $this->assertMatchesRegularExpression('/aria-current="page"\s*>Link existing/', $response->getContent());
+        $response->assertOk()
+            ->assertSee('N96')
+            ->assertSee('unbound')
+            ->assertSee('This device is not bound to a terminal yet.')
+            ->assertSee(route('inbound.clients.terminals', ['client_id' => $client->id, 'sn' => 'N96A2400001']), false)
+            ->assertSee('Everything TerminalHub returned');
+
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'GET'
+            && $r->url() === self::BASE.'/v1/devices/N96A2400001'
+            && $r->hasHeader('Authorization', 'Bearer test-token'));
+        $this->assertSame(0, TerminalProvisioning::query()->count(), 'A lookup changes nothing.');
+    }
+
+    public function test_link_existing_warns_when_the_device_is_already_bound(): void
+    {
+        Http::fake([
+            self::BASE.'/oauth/token'         => Http::response(['access_token' => 't', 'expires_in' => 3600]),
+            self::BASE.'/v1/devices/SN-BOUND' => Http::response(['data' => ['sn' => 'SN-BOUND', 'state' => 'bound', 'terminalNo' => '0010', 'merchantNo' => '844696990190']]),
+        ]);
+        $client = $this->client();
+
+        $this->actingAs($this->user(UserRole::Admin))
+            ->get(route('inbound.clients.terminals.device', [$client->id, 'sn' => 'SN-BOUND']))
+            ->assertOk()
+            ->assertSee('0010')
+            ->assertSee('844696990190')
+            ->assertSee('This device is already bound to a terminal.')
+            ->assertDontSee('Provision a terminal with this device');
+    }
+
+    public function test_link_existing_explains_an_unknown_serial_number(): void
+    {
+        Http::fake([
+            self::BASE.'/oauth/token'        => Http::response(['access_token' => 't', 'expires_in' => 3600]),
+            self::BASE.'/v1/devices/NOPE123' => Http::response(['error' => 'not_found'], 404),
+        ]);
+        $client = $this->client();
+
+        $this->actingAs($this->user(UserRole::Admin))
+            ->get(route('inbound.clients.terminals.device', [$client->id, 'sn' => 'NOPE123']))
+            ->assertOk()
+            ->assertSee("No device with serial number NOPE123 was found in the distributor&#039;s TerminalHub inventory.", false);
+    }
+
+    public function test_link_existing_refuses_a_bad_serial_number_without_calling(): void
+    {
+        Http::fake();
+        $client = $this->client();
+        $admin  = $this->user(UserRole::Admin);
+
+        $this->actingAs($admin)->get(route('inbound.clients.terminals.device', [$client->id, 'sn' => '<script>']))
+            ->assertOk()->assertSee('That is not a valid serial number.');
+        $this->actingAs($admin)->get(route('inbound.clients.terminals.device', [$client->id, 'sn' => '']))
+            ->assertOk()->assertSee('Enter the device serial number (SN).');
+        // Opening the tab without a search just shows the form.
+        $this->actingAs($admin)->get(route('inbound.clients.terminals.device', $client->id))
+            ->assertOk()->assertDontSee('Enter the device serial number (SN).');
+
+        Http::assertNothingSent();
+    }
+
+    public function test_provision_tab_prefills_the_serial_number_from_link_existing(): void
+    {
+        $client = $this->client();
+
+        $this->actingAs($this->user(UserRole::Admin))
+            ->get(route('inbound.clients.terminals', ['client_id' => $client->id, 'sn' => 'N96A2400001']))
+            ->assertOk()
+            ->assertSee('name="terminals[0][sn]" value="N96A2400001"', false);
+    }
+
+    public function test_agent_cannot_look_up_devices_for_another_agents_client(): void
+    {
+        Http::fake();
+        $agent = $this->user(UserRole::Agent);
+
+        $this->actingAs($agent)->get(route('inbound.clients.terminals.device', [$this->client()->id, 'sn' => 'SN1']))->assertNotFound();
+        Http::assertNothingSent();
+    }
+
+    // --- TerminalHub integration rules ------------------------------------------------------
+
+    public function test_nexgo_outcome_unknown_is_not_a_failure_and_a_later_resend_reuses_the_key(): void
+    {
+        $this->fakeTerminalHub(Http::sequence()
+            ->push(['error' => 'nexgo_outcome_unknown', 'message' => 'Write not confirmed'], 502)
+            ->push(['status' => 'completed', 'merchant' => ['nexgoMerchantId' => 'NX-77']], 200));
+        $client = $this->client();
+        $admin  = $this->user(UserRole::Admin);
+
+        $this->actingAs($admin)->from(route('inbound.clients.terminals', $client->id))
+            ->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-first-try'))
+            ->assertSessionHas('warning')
+            ->assertSessionMissing('error')
+            ->assertSessionHasInput('idempotency_key', 'key-first-try');
+
+        $this->assertTrue(TerminalProvisioning::query()->sole()->unconfirmed());
+        $this->actingAs($admin)->get(route('inbound.clients.terminals', $client->id))->assertSee('Not confirmed');
+
+        // The admin comes back later: the fresh form has a new key, but the same details.
+        $this->actingAs($admin)
+            ->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-fresh-form'))
+            ->assertSessionHas('success');
+
+        $sent = $this->provisioningRequests();
+        $this->assertCount(2, $sent);
+        $this->assertTrue($sent[1][0]->hasHeader('Idempotency-Key', 'key-first-try'));
+        $this->assertTrue(TerminalProvisioning::query()->sole()->succeeded());
+        $this->actingAs($admin)->get(route('inbound.clients.terminals', $client->id))->assertSee('NEXGO merchant NX-77');
+    }
+
+    public function test_in_progress_409_asks_to_wait_and_keeps_the_key(): void
+    {
+        $this->fakeTerminalHub(Http::response(['error' => 'idempotency_in_progress'], 409));
+        $client = $this->client();
+
+        $this->actingAs($this->user(UserRole::Admin))->from(route('inbound.clients.terminals', $client->id))
+            ->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-running'))
+            ->assertSessionHas('warning', fn ($m) => str_contains($m, 'still working'))
+            ->assertSessionHasInput('idempotency_key', 'key-running');
+
+        $this->assertSame(TerminalProvisioning::STATUS_UNKNOWN, TerminalProvisioning::query()->sole()->status);
+    }
+
+    public function test_a_timeout_is_not_confirmed_rather_than_failed(): void
+    {
+        Http::fake([
+            self::BASE.'/oauth/token'     => Http::response(['access_token' => 't', 'expires_in' => 3600]),
+            self::BASE.'/v1/provisioning' => fn () => throw new \Illuminate\Http\Client\ConnectionException('cURL error 28: Operation timed out after 90000 milliseconds'),
+        ]);
+        $client = $this->client();
+
+        $this->actingAs($this->user(UserRole::Admin))->from(route('inbound.clients.terminals', $client->id))
+            ->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-timeout'))
+            ->assertSessionHas('warning')
+            ->assertSessionHasInput('idempotency_key', 'key-timeout');
+
+        $this->assertTrue(TerminalProvisioning::query()->sole()->unconfirmed());
+    }
+
+    public function test_an_edited_form_after_a_kept_key_goes_out_under_a_new_key(): void
+    {
+        $this->fakeTerminalHub(Http::sequence()->push('down', 503)->push(['ok' => true], 201));
+        $client = $this->client();
+        $admin  = $this->user(UserRole::Admin);
+
+        $this->actingAs($admin)->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-original'));
+
+        // Same key, different terminal: TerminalHub would refuse it (422), so SimpHub sends a new key.
+        $edited = $this->validForm('key-original');
+        $edited['terminals'][0]['terminalNo'] = 'T0009';
+        $this->actingAs($admin)->post(route('inbound.clients.terminals.provision', $client->id), $edited)->assertSessionHas('success');
+
+        $sent = $this->provisioningRequests();
+        $this->assertTrue($sent[0][0]->hasHeader('Idempotency-Key', 'key-original'));
+        $this->assertFalse($sent[1][0]->hasHeader('Idempotency-Key', 'key-original'));
+        $this->assertSame(2, TerminalProvisioning::query()->count());
+    }
+
+    public function test_ampersand_is_sent_as_and_and_other_forbidden_text_is_refused(): void
+    {
+        $this->fakeTerminalHub(Http::response(['status' => 'completed'], 200));
+        $client = $this->client(['client_name' => 'Smith & Jones']);
+        $admin  = $this->user(UserRole::Admin);
+
+        $this->actingAs($admin)->get(route('inbound.clients.terminals', $client->id))->assertSee('value="Smith and Jones"', false);
+
+        $form = $this->validForm('key-ampersand');
+        $form['merchant']['name'] = 'Smith & Jones';
+        $this->actingAs($admin)->post(route('inbound.clients.terminals.provision', $client->id), $form)->assertSessionHas('success');
+        $this->assertSame('Smith and Jones', $this->provisioningRequests()[0][0]['merchant']['name']);
+
+        $bad = $this->validForm('key-badtext1');
+        $bad['merchant']['name']   = 'Café <Main>';
+        $bad['merchant']['address'] = "O'Hare Rd";
+        $this->actingAs($admin)->post(route('inbound.clients.terminals.provision', $client->id), $bad)
+            ->assertSessionHasErrors(['merchant.name', 'merchant.address']);
+
+        $this->assertCount(1, $this->provisioningRequests());
+    }
+
+    public function test_at_most_twenty_terminals_per_request(): void
+    {
+        Http::fake();
+        $client = $this->client();
+        $form   = $this->validForm('key-too-many');
+        $form['terminals'] = array_map(fn ($i) => ['terminalNo' => "T{$i}", 'sn' => ''], range(1, 21));
+
+        $this->actingAs($this->user(UserRole::Admin))
+            ->post(route('inbound.clients.terminals.provision', $client->id), $form)
+            ->assertSessionHasErrors(['terminals' => 'TerminalHub takes at most 20 terminals at a time. Provision the rest in a second request.']);
+
+        Http::assertNothingSent();
+    }
+
+    public function test_a_tid_already_provisioned_for_another_client_is_caught_before_sending(): void
+    {
+        $this->fakeTerminalHub(Http::response(['status' => 'completed'], 200));
+        $admin = $this->user(UserRole::Admin);
+        $first = $this->client(['client_name' => 'First Firm']);
+        $other = $this->client(['client_name' => 'Other Firm']);
+
+        $this->actingAs($admin)->post(route('inbound.clients.terminals.provision', $first->id), $this->validForm('key-first-01'))->assertSessionHas('success');
+
+        $this->actingAs($admin)->post(route('inbound.clients.terminals.provision', $other->id), $this->validForm('key-other-01'))
+            ->assertSessionHasErrors(['terminals.0.terminalNo' => 'Terminal T0001 is already provisioned for First Firm. A TID can belong to one merchant only.']);
+
+        $this->assertCount(1, $this->provisioningRequests());
+    }
+
+    public function test_a_replayed_result_says_so(): void
+    {
+        Http::fake([
+            self::BASE.'/oauth/token'     => Http::response(['access_token' => 't', 'expires_in' => 3600]),
+            self::BASE.'/v1/provisioning' => Http::response(['status' => 'completed'], 200, ['Idempotent-Replayed' => 'true']),
+        ]);
+        $client = $this->client();
+
+        $this->actingAs($this->user(UserRole::Admin))
+            ->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('key-replayed'))
+            ->assertSessionHas('success', 'Terminal provisioned in TerminalHub. (TerminalHub had already done this request and returned its earlier result.)');
+    }
+
+    public function test_a_short_idempotency_key_is_refused(): void
+    {
+        Http::fake();
+        $client = $this->client();
+
+        $this->actingAs($this->user(UserRole::Admin))
+            ->post(route('inbound.clients.terminals.provision', $client->id), $this->validForm('short'))
+            ->assertSessionHasErrors('idempotency_key');
+
+        Http::assertNothingSent();
+    }
+
+    public function test_the_client_refuses_requests_that_break_terminalhub_rules(): void
+    {
+        Http::fake();
+        $hub  = app(\Modules\Inbound\Services\TerminalHubClient::class);
+        $body = ['merchant' => ['merchantNo' => '1', 'name' => 'A'], 'terminals' => [['terminalNo' => 'T1']]];
+
+        foreach ([
+            [$body, 'short'],                                                                  // key under 8
+            [array_merge($body, ['extra' => 1]), 'key-12345'],                                 // unknown field
+            [['merchant' => ['merchantNo' => '1', 'name' => 'A & B'], 'terminals' => [['terminalNo' => 'T1']]], 'key-12345'], // forbidden text
+            [array_merge($body, ['terminals' => array_fill(0, 21, ['terminalNo' => 'T'])]), 'key-12345'],                    // over 20
+        ] as [$request, $key]) {
+            try {
+                $hub->provision($request, $key);
+                $this->fail('Expected the request to be refused.');
+            } catch (\InvalidArgumentException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+
+        Http::assertNothingSent();
     }
 
     // --- Helpers --------------------------------------------------------------------------

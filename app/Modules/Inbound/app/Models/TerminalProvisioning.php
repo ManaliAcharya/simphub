@@ -15,6 +15,9 @@ class TerminalProvisioning extends Model
 
     public const STATUS_FAILED = 'failed';
 
+    /** TerminalHub didn't confirm the result (timeout, 409 in progress, 502 NEXGO unknown): resend the same key. */
+    public const STATUS_UNKNOWN = 'unknown';
+
     protected $guarded = [];
 
     protected function casts(): array
@@ -30,6 +33,19 @@ class TerminalProvisioning extends Model
     public function client(): BelongsTo
     {
         return $this->belongsTo(Client::class);
+    }
+
+    public function unconfirmed(): bool
+    {
+        return $this->status === self::STATUS_UNKNOWN;
+    }
+
+    /** The same request (merchant and terminals) as this one, so its key may be reused. */
+    public function sameRequestAs(string $externalRef, array $merchant, array $terminals): bool
+    {
+        return (string) $this->external_ref === $externalRef
+            && (array) $this->merchant == $merchant
+            && (array) $this->terminals == $terminals;
     }
 
     public function succeeded(): bool

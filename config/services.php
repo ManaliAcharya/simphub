@@ -207,9 +207,12 @@ return [
     // from the admin panel's Manage Terminals page. The domain differs per environment.
     'terminalhub' => [
         'base_url'      => rtrim((string) env('TERMINALHUB_BASE_URL', 'https://terminalhub.myreporthub.dev'), '/'),
+        // OAuth client credentials. Token URL defaults to {base_url}/oauth/token.
+        'token_url'     => env('TERMINALHUB_TOKEN_URL'),
         'client_id'     => env('TERMINALHUB_CLIENT_ID'),
         'client_secret' => env('TERMINALHUB_CLIENT_SECRET'),
-        'timeout'       => (int) env('TERMINALHUB_TIMEOUT', 30),
+        // TerminalHub stops a provisioning call itself at 75s, so wait longer than that.
+        'timeout'       => (int) env('TERMINALHUB_TIMEOUT', 90),
     ],
 
     'payment' => [
