@@ -1043,11 +1043,18 @@
                     track('card_tokenized', { gateway });
                     submitPayment();
                     return;
-                case 'validation':
+                case 'validation': {
+                    // FluidPay lists the fields it flagged, e.g. ['cc', 'exp', 'cvv'].
+                    const invalid = Array.isArray(resp.invalid) ? resp.invalid.map(String) : [];
+                    const labels = { cc: 'card number', exp: 'expiration date', cvv: 'security code' };
+                    const named = invalid.map((key) => labels[key] || key);
                     els.submitButton.disabled = false;
-                    els.submitStatus.textContent = 'Please complete the highlighted gateway fields before continuing.';
-                    track('card_tokenize_failed', { gateway, status: 'validation', message: els.submitStatus.textContent });
+                    els.submitStatus.textContent = named.length
+                        ? `Please check the ${named.join(', ')} and try again.`
+                        : 'Please complete the highlighted gateway fields before continuing.';
+                    track('card_tokenize_failed', { gateway, status: 'validation', message: els.submitStatus.textContent, invalid_fields: invalid.join(',') });
                     return;
+                }
                 default:
                     els.submitButton.disabled = false;
                     els.submitStatus.textContent = resp.msg || 'The gateway could not tokenize this card.';

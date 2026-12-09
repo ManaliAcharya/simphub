@@ -46,7 +46,7 @@ class CheckoutAuditTrail
      */
     private const BROWSER_DETAIL_KEYS = [
         'gateway', 'payment_method', 'routing_rule_id', 'mode', 'reason',
-        'status', 'message', 'step', 'last_step',
+        'status', 'message', 'step', 'last_step', 'invalid_fields',
     ];
 
     /** How long a page visit opened from the invoice list stays marked as a staff visit. */
