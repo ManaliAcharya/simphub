@@ -52,32 +52,32 @@
                 <div id="cardholder-fields" class="hidden" style="margin-bottom:14px;">
                     <div class="field-row">
                         <div class="field-plain">
-                            <label>First name</label>
-                            <input id="cardholder-first-name" type="text" autocomplete="given-name" />
+                            <label for="cardholder-first-name">First name</label>
+                            <input id="cardholder-first-name" name="billing_first_name" type="text" autocomplete="billing given-name" />
                         </div>
                         <div class="field-plain">
-                            <label>Last name</label>
-                            <input id="cardholder-last-name" type="text" autocomplete="family-name" />
+                            <label for="cardholder-last-name">Last name</label>
+                            <input id="cardholder-last-name" name="billing_last_name" type="text" autocomplete="billing family-name" />
                         </div>
                     </div>
                     <div style="margin-top:8px;">
                         <div class="field-plain">
-                            <label>Billing address</label>
-                            <input id="cardholder-address1" type="text" autocomplete="billing address-line1" required />
+                            <label for="cardholder-address1">Billing address</label>
+                            <input id="cardholder-address1" name="billing_address1" type="text" autocomplete="billing address-line1" required />
                         </div>
                         <div class="field-row" style="margin-top:8px;">
                             <div class="field-plain">
-                                <label>City</label>
-                                <input id="cardholder-city" type="text" autocomplete="billing address-level2" required />
+                                <label for="cardholder-city">City</label>
+                                <input id="cardholder-city" name="billing_city" type="text" autocomplete="billing address-level2" required />
                             </div>
                             <div class="field-plain">
-                                <label>State</label>
-                                <input id="cardholder-state" type="text" maxlength="40" placeholder="FL or Florida" autocomplete="billing address-level1" required />
+                                <label for="cardholder-state">State</label>
+                                <input id="cardholder-state" name="billing_state" type="text" maxlength="40" placeholder="FL or Florida" autocomplete="billing address-level1" required />
                             </div>
                         </div>
                         <div class="field-plain" style="margin-top:8px;">
-                            <label>ZIP</label>
-                            <input id="cardholder-zip" type="text" autocomplete="billing postal-code" required />
+                            <label for="cardholder-zip">ZIP</label>
+                            <input id="cardholder-zip" name="billing_zip" type="text" autocomplete="billing postal-code" required />
                         </div>
                     </div>
                 </div>
