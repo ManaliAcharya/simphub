@@ -521,6 +521,45 @@ class TerminalHubClient
         return ['ok' => false, 'status' => $status, 'device' => null, 'error' => $error];
     }
 
+    /**
+     * One read-only GET for the admin "API test" tab: sends exactly the path and query given
+     * and returns TerminalHub's answer as is (renewing the token once on 401). Never writes.
+     *
+     * @return array{ok: bool, status: ?int, json: mixed, raw: ?string, error: ?string, ms: int}
+     */
+    public function read(string $path, array $query = [], string $kind = 'api-test'): array
+    {
+        $query = array_filter($query, static fn ($v) => $v !== null && $v !== '');
+        $url   = $path.($query !== [] ? '?'.http_build_query($query) : '');
+        $start = microtime(true);
+        $ms    = static fn () => (int) round((microtime(true) - $start) * 1000);
+
+        try {
+            $response = $this->get($url, $this->accessToken(), $kind);
+            if ($response->status() === 401) {
+                $response = $this->get($url, $this->accessToken(fresh: true), $kind);
+            }
+        } catch (TerminalHubAuthException $e) {
+            return ['ok' => false, 'status' => $e->status, 'json' => null, 'raw' => null, 'error' => $e->getMessage(), 'ms' => $ms()];
+        } catch (ConnectionException $e) {
+            return ['ok' => false, 'status' => null, 'json' => null, 'raw' => null, 'error' => 'Could not reach TerminalHub: '.$e->getMessage(), 'ms' => $ms()];
+        }
+
+        $json = $response->json();
+
+        return [
+            'ok'     => $response->successful(),
+            'status' => $response->status(),
+            'json'   => $json,
+            'raw'    => $response->body(),
+            'error'  => $response->successful() ? null : match ($response->status()) {
+                403     => 'TerminalHub refused: SimpHub\'s client is missing the scope this call needs (params:read). '.self::errorMessage(is_array($json) ? $json : null, 403, $response->body()),
+                default => self::errorMessage(is_array($json) ? $json : null, $response->status(), $response->body()),
+            },
+            'ms'     => $ms(),
+        ];
+    }
+
     private function get(string $path, string $token, string $kind = 'device'): Response
     {
         return $this->logged(

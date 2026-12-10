@@ -62,7 +62,16 @@
         .section-head .section-title { margin-bottom: 12px; }
         .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
-        .mode-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 8px; }
+        .mode-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 8px; }
+        @media (max-width: 640px) { .mode-tabs { grid-template-columns: 1fr; } }
+        .test-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; }
+        @media (max-width: 800px) { .test-grid { grid-template-columns: 1fr; } }
+        .test-call { border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px 16px; margin-top: 16px; background: #fafbfc; }
+        .test-call.current { border-color: #93c5fd; background: #f5f9ff; }
+        .test-call h3 { font-size: 14px; margin: 0 0 4px; color: #111827; }
+        .test-call .endpoint { font-size: 12px; color: #6b7280; margin-bottom: 10px; word-break: break-all; }
+        .test-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin-bottom: 12px; }
+        .test-fields .th-field input, .test-fields .th-field select { padding: 8px 10px; font-size: 13px; }
         .mode-tab { display: block; text-align: center; padding: 12px 16px; border-radius: 10px; border: 1.5px solid #e5e7eb; background: #fff; color: #374151; font-size: 14px; font-weight: 600; text-decoration: none; }
         .mode-tab:hover { border-color: #2563eb; color: #2563eb; }
         .mode-tab:focus-visible { outline: 3px solid rgba(37, 99, 235, .35); outline-offset: 2px; }
@@ -127,6 +136,7 @@
         <nav class="mode-tabs" aria-label="How to add a terminal">
             <a href="{{ route('inbound.clients.terminals', $client->id) }}" class="mode-tab" @if ($tab === 'new') aria-current="page" @endif>Provision new</a>
             <a href="{{ route('inbound.clients.terminals.device', $client->id) }}" class="mode-tab" @if ($tab === 'link') aria-current="page" @endif>Link existing</a>
+            <a href="{{ route('inbound.clients.terminals.api-test', $client->id) }}" class="mode-tab" @if ($tab === 'test') aria-current="page" @endif>API test</a>
         </nav>
 
         @if ($tab === 'link')
@@ -199,6 +209,8 @@
                     </details>
                 </div>
             @endif
+        @elseif ($tab === 'test')
+            @include('inbound::clients.partials.terminal-api-test')
         @else
         <form method="POST" action="{{ route('inbound.clients.terminals.provision', $client->id) }}" id="provision-form" novalidate>
             @csrf

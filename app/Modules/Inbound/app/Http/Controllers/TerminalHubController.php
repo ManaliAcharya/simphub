@@ -74,6 +74,109 @@ class TerminalHubController extends Controller
         return $this->page($client, ['tab' => 'link', 'lookup' => $lookup]);
     }
 
+    /**
+     * The read-only Parameters calls the "API test" tab can make. Each lists the inputs it
+     * needs; nothing here writes to TerminalHub.
+     */
+    public const TEST_CALLS = [
+        'merchant-parameters' => [
+            'label'  => 'A merchant’s parameter templates and values',
+            'path'   => '/v1/merchants/{merchantNo}/parameters',
+            'inputs' => ['merchantNo'],
+        ],
+        'terminal-parameters' => [
+            'label'  => 'A terminal’s parameter templates and values',
+            'path'   => '/v1/merchants/{merchantNo}/terminals/{terminalNo}/parameters',
+            'inputs' => ['merchantNo', 'terminalNo'],
+        ],
+        'parameter-templates' => [
+            'label'  => 'Merchant or terminal parameter templates',
+            'path'   => '/v1/parameter-templates',
+            'inputs' => ['scope', 'keyword', 'page', 'pageSize'],
+        ],
+        'pushable-devices' => [
+            'label'  => 'Devices whose parameters can be pushed now',
+            'path'   => '/v1/parameter-push/pushable-devices',
+            'inputs' => ['sn', 'merchantName', 'page', 'pageSize'],
+        ],
+    ];
+
+    /**
+     * "API test" tab: run one of TerminalHub's read-only Parameters GETs and show exactly what
+     * it answered. ?call= picks the call; without it the page only shows the forms.
+     */
+    public function apiTest(Request $request, string $clientId): View
+    {
+        $client = $this->client($clientId);
+        $call   = (string) $request->query('call', '');
+        $input  = array_map(
+            static fn ($v) => is_string($v) ? trim($v) : null,
+            $request->only(['merchantNo', 'terminalNo', 'scope', 'keyword', 'sn', 'merchantName', 'page', 'pageSize']),
+        );
+
+        $test = ['call' => $call, 'input' => $input, 'url' => null, 'result' => null, 'error' => null];
+
+        if (isset(self::TEST_CALLS[$call])) {
+            $def    = self::TEST_CALLS[$call];
+            $rules  = [
+                'merchantNo'   => [TerminalHubClient::MID_PATTERN, true, 'The MID is up to 20 letters, digits, - or _.'],
+                'terminalNo'   => [TerminalHubClient::TID_PATTERN, true, 'The TID is up to 10 letters, digits, - or _.'],
+                'scope'        => ['/^(merchant|terminal)$/', true, 'Choose merchant or terminal.'],
+                'keyword'      => ['/^.{1,100}$/', false, 'The keyword is up to 100 characters.'],
+                'sn'           => ['/^[A-Za-z0-9]{1,20}$/', false, 'The SN is up to 20 letters and digits.'],
+                'merchantName' => ['/^.{1,100}$/', false, 'The merchant name is up to 100 characters.'],
+                'page'         => ['/^([1-9]\d{0,4}|100000)$/', false, 'Page is a number from 1 to 100000.'],
+                'pageSize'     => ['/^([1-9]\d?|100)$/', false, 'Page size is a number from 1 to 100.'],
+            ];
+
+            $path  = $def['path'];
+            $query = [];
+            foreach ($def['inputs'] as $name) {
+                [$pattern, $required, $message] = $rules[$name];
+                $value = $input[$name] ?? '';
+                if ($value === '' || $value === null) {
+                    if ($required) {
+                        $test['error'] = 'Fill in '.$name.'.';
+                        break;
+                    }
+                    continue;
+                }
+                if (! preg_match($pattern, $value)) {
+                    $test['error'] = $message;
+                    break;
+                }
+                if (str_contains($path, '{'.$name.'}')) {
+                    $path = str_replace('{'.$name.'}', rawurlencode($value), $path);
+                } else {
+                    $query[$name] = $value;
+                }
+            }
+
+            if ($test['error'] === null) {
+                $test['url'] = $this->terminalHub->baseUrl().$path.($query ? '?'.http_build_query($query) : '');
+
+                if (! $this->terminalHub->isConfigured()) {
+                    $test['error'] = 'TerminalHub is not set up. Add TERMINALHUB_BASE_URL, TERMINALHUB_CLIENT_ID and TERMINALHUB_CLIENT_SECRET to the environment.';
+                } else {
+                    $test['result'] = $this->terminalHub->forClient($client->id)->read($path, $query, 'test-'.$call);
+                }
+            }
+        } elseif ($call !== '') {
+            $test['error'] = 'Unknown call.';
+        }
+
+        // MIDs and TIDs this client was provisioned with, offered as suggestions.
+        $known = TerminalProvisioning::query()->where('client_id', $client->id)->latest()->get();
+
+        return $this->page($client, [
+            'tab'       => 'test',
+            'test'      => $test,
+            'testCalls' => self::TEST_CALLS,
+            'knownMids' => $known->map(fn ($p) => (string) ($p->merchant['merchantNo'] ?? ''))->filter()->unique()->values()->all(),
+            'knownTids' => $known->flatMap(fn ($p) => array_column((array) $p->terminals, 'terminalNo'))->filter()->unique()->values()->all(),
+        ]);
+    }
+
     private function page(Client $client, array $extra = []): View
     {
         $provisionings = TerminalProvisioning::query()

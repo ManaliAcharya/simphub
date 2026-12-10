@@ -50,6 +50,10 @@ Route::middleware('web')->group(function (): void {
             Route::get('/{client_id}/terminals/device', [TerminalHubController::class, 'device'])
                 ->middleware('throttle:30,1')
                 ->name('terminals.device');
+            // API test: run TerminalHub's read-only Parameters GETs and show the raw answer.
+            Route::get('/{client_id}/terminals/api-test', [TerminalHubController::class, 'apiTest'])
+                ->middleware('throttle:30,1')
+                ->name('terminals.api-test');
         });
 
         // ── Boarding (ISO) client admin pages — additional to the shared flow above ──
