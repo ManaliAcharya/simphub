@@ -781,6 +781,92 @@ class TerminalHubProvisioningTest extends TestCase
 
     // --- Helpers --------------------------------------------------------------------------
 
+    // --- API test tab (read-only Parameters GETs) ----------------------------------------------
+
+    public function test_api_test_tab_shows_the_four_parameter_calls_without_calling(): void
+    {
+        Http::fake();
+        $client = $this->client();
+
+        $response = $this->actingAs($this->user(UserRole::Admin))->get(route('inbound.clients.terminals.api-test', $client->id));
+
+        $response->assertOk()
+            ->assertSee('/v1/merchants/{merchantNo}/parameters')
+            ->assertSee('/v1/merchants/{merchantNo}/terminals/{terminalNo}/parameters')
+            ->assertSee('/v1/parameter-templates')
+            ->assertSee('/v1/parameter-push/pushable-devices');
+        $this->assertMatchesRegularExpression('/aria-current="page"\s*>API test/', $response->getContent());
+        Http::assertNothingSent();
+    }
+
+    public function test_api_test_lists_parameter_templates_with_their_ids(): void
+    {
+        Http::fake([
+            self::BASE.'/oauth/token'             => Http::response(['access_token' => 'test-token', 'expires_in' => 3600]),
+            self::BASE.'/v1/parameter-templates*' => Http::response(['page' => 1, 'pageSize' => 20, 'total' => 1, 'totalPages' => 1, 'items' => [[
+                'templateId' => 777, 'templateName' => 'Merchant Basic Parameters', 'scope' => 'merchant',
+                'items' => [['templateItemId' => 7001, 'key' => 'merchantCategoryCode', 'name' => 'Merchant Category Code', 'valueType' => 'TEXT', 'minLength' => 4, 'maxLength' => 4, 'defaultValue' => '5411', 'options' => []]],
+            ]]]),
+        ]);
+        $client = $this->client();
+
+        $this->actingAs($this->user(UserRole::Admin))
+            ->get(route('inbound.clients.terminals.api-test', [$client->id, 'call' => 'parameter-templates', 'scope' => 'merchant', 'pageSize' => '20', 'keyword' => '']))
+            ->assertOk()
+            ->assertSee('HTTP 200')
+            ->assertSee('777')
+            ->assertSee('7001')
+            ->assertSee('merchantCategoryCode');
+
+        Http::assertSent(fn (HttpRequest $r) => $r->method() === 'GET'
+            && $r->url() === self::BASE.'/v1/parameter-templates?scope=merchant&pageSize=20'
+            && $r->hasHeader('Authorization', 'Bearer test-token'));
+        $this->assertDatabaseHas('terminalhub_api_logs', ['client_id' => $client->id, 'kind' => 'test-parameter-templates', 'response_status' => 200]);
+    }
+
+    public function test_api_test_calls_terminal_parameters_and_shows_an_error_answer(): void
+    {
+        Http::fake([
+            self::BASE.'/oauth/token'   => Http::response(['access_token' => 'test-token', 'expires_in' => 3600]),
+            self::BASE.'/v1/merchants/*' => Http::response(['error' => ['code' => 'not_found', 'message' => 'Terminal not found']], 404),
+        ]);
+        $client = $this->client();
+
+        $this->actingAs($this->user(UserRole::Admin))
+            ->get(route('inbound.clients.terminals.api-test', [$client->id, 'call' => 'terminal-parameters', 'merchantNo' => '844696990190', 'terminalNo' => 'T0001']))
+            ->assertOk()
+            ->assertSee('HTTP 404')
+            ->assertSee('Terminal not found');
+
+        Http::assertSent(fn (HttpRequest $r) => $r->url() === self::BASE.'/v1/merchants/844696990190/terminals/T0001/parameters');
+    }
+
+    public function test_api_test_checks_inputs_before_calling(): void
+    {
+        Http::fake();
+        $client = $this->client();
+        $admin  = $this->user(UserRole::Admin);
+
+        $this->actingAs($admin)->get(route('inbound.clients.terminals.api-test', [$client->id, 'call' => 'merchant-parameters', 'merchantNo' => '']))
+            ->assertOk()->assertSee('Fill in merchantNo.');
+        $this->actingAs($admin)->get(route('inbound.clients.terminals.api-test', [$client->id, 'call' => 'pushable-devices', 'pageSize' => '500']))
+            ->assertOk()->assertSee('Page size is a number from 1 to 100.');
+        $this->actingAs($admin)->get(route('inbound.clients.terminals.api-test', [$client->id, 'call' => 'merchant-parameters', 'merchantNo' => '../oauth']))
+            ->assertOk()->assertSee('The MID is up to 20 letters');
+
+        Http::assertNothingSent();
+    }
+
+    public function test_agent_cannot_use_api_test_for_another_agents_client(): void
+    {
+        Http::fake();
+        $agent = $this->user(UserRole::Agent);
+
+        $this->actingAs($agent)->get(route('inbound.clients.terminals.api-test', [$this->client()->id, 'call' => 'parameter-templates', 'scope' => 'merchant']))
+            ->assertNotFound();
+        Http::assertNothingSent();
+    }
+
     private function validForm(string $key): array
     {
         return [
