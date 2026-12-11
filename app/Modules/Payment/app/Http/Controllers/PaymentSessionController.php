@@ -7,6 +7,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Modules\Billing\Models\PaymentSession;
 use Modules\Outbound\Services\PayaAccountFormService;
@@ -174,13 +175,7 @@ class PaymentSessionController extends Controller
             $paymentSession->forceFill(['status' => 'AWAITING_PAYMENT'])->save();
         }
 
-        // Autofill often sends the full state name ("Florida"); gateways need the code ("FL").
-        if (is_array($request->input('billing_address'))) {
-            $request->merge(['billing_address' => array_merge(
-                $request->input('billing_address'),
-                ['state' => UsState::toCode($request->input('billing_address.state'))],
-            )]);
-        }
+        $receivedState = $this->normaliseBillingState($request);
 
         try {
             $request->validate([
@@ -188,23 +183,15 @@ class PaymentSessionController extends Controller
                 'payment_method'         => ['nullable', 'string'],
                 'routing_rule_id'        => ['required', 'string'],
                 'paya_bank_token'        => ['nullable', 'string'],
-                'first_name'             => ['required', 'string', 'max:100'],
-                'last_name'              => ['required', 'string', 'max:100'],
-                'billing_address'        => ['required', 'array'],
-                'billing_address.address1' => ['required', 'string', 'max:255'],
-                'billing_address.city'     => ['required', 'string', 'max:100'],
-                'billing_address.state'    => ['required', 'string', 'max:2'],
-                'billing_address.zip'      => ['required', 'string', 'max:10'],
+                ...self::billingRules(),
                 // "All outstanding" on a Lawcus invoice, with the amount the payer saw.
                 'pay_scope'              => ['nullable', 'in:invoice,'.PaymentCheckoutService::SCOPE_OUTSTANDING],
                 'expected_amount_cents'  => ['nullable', 'integer', 'min:0'],
-            ], [
-                'billing_address.state.max' => 'Please enter a valid US state, e.g. FL or Florida.',
-            ]);
+            ], self::BILLING_MESSAGES);
         } catch (ValidationException $exception) {
             $this->audit->record($paymentSession, 'PAYMENT_ATTEMPT_FAILED', [
-                'stage'          => 'validation',
-                'invalid_fields' => array_keys($exception->errors()),
+                'stage' => 'validation',
+                ...$this->rejectedFieldsDetail($exception, $receivedState),
             ]);
 
             throw $exception;
@@ -280,6 +267,95 @@ class PaymentSessionController extends Controller
                 (array) $transaction->covered_invoices,
             ),
         ]);
+    }
+
+    /**
+     * Checks the payer's name and billing address before the card goes to the gateway, so
+     * an address problem is fixed while the card details are still in the secure fields.
+     * Returns the address as it will be charged (state as its 2-letter code).
+     */
+    public function validateBilling(Request $request, string $session): JsonResponse
+    {
+        $paymentSession = PaymentSession::query()
+            ->where('hosted_url_token', $session)
+            ->firstOrFail();
+
+        $receivedState = $this->normaliseBillingState($request);
+
+        try {
+            $validated = $request->validate(self::billingRules(), self::BILLING_MESSAGES);
+        } catch (ValidationException $exception) {
+            $this->audit->record($paymentSession, 'BILLING_DETAILS_REJECTED', $this->rejectedFieldsDetail($exception, $receivedState));
+
+            throw $exception;
+        }
+
+        return response()->json(['billing_address' => $validated['billing_address']]);
+    }
+
+    private const BILLING_MESSAGES = [
+        'first_name.required'               => "Please enter the payer's first name.",
+        'last_name.required'                => "Please enter the payer's last name.",
+        'billing_address.address1.required' => 'Please enter the billing street address.',
+        'billing_address.city.required'     => 'Please enter the billing city.',
+        'billing_address.state.required'    => 'Please choose the billing state.',
+        'billing_address.state.in'          => 'Please choose the billing state from the list.',
+        'billing_address.zip.required'      => 'Please enter the billing ZIP code.',
+        'billing_address.zip.regex'         => 'Please enter a valid 5-digit ZIP code.',
+    ];
+
+    /** Name and billing address rules, shared by the early check and the submit. */
+    private static function billingRules(): array
+    {
+        return [
+            'first_name'               => ['required', 'string', 'max:100'],
+            'last_name'                => ['required', 'string', 'max:100'],
+            'billing_address'          => ['required', 'array'],
+            'billing_address.address1' => ['required', 'string', 'max:255'],
+            'billing_address.city'     => ['required', 'string', 'max:100'],
+            'billing_address.state'    => ['required', 'string', 'in:'.implode(',', UsState::codes())],
+            'billing_address.zip'      => ['required', 'string', 'regex:/^\d{5}(-?\d{4})?$/'],
+        ];
+    }
+
+    /**
+     * Turns "Florida", "Fla." or "fl" into "FL" before validation, so older links and
+     * integrations keep working. Returns the state exactly as it was received.
+     */
+    private function normaliseBillingState(Request $request): ?string
+    {
+        $address = $request->input('billing_address');
+
+        if (! is_array($address)) {
+            return null;
+        }
+
+        $received = isset($address['state']) && is_scalar($address['state']) ? (string) $address['state'] : null;
+        $address['state'] = UsState::toCode($received);
+
+        if (isset($address['zip']) && is_scalar($address['zip'])) {
+            $address['zip'] = trim((string) $address['zip']);
+        }
+
+        $request->merge(['billing_address' => $address]);
+
+        return $received;
+    }
+
+    /**
+     * Which fields were rejected and, for the state, what was sent — so a case like
+     * "State was 'Fla.'" can be read straight off the invoice history.
+     */
+    private function rejectedFieldsDetail(ValidationException $exception, ?string $receivedState): array
+    {
+        $invalid = array_keys($exception->errors());
+        $detail  = ['invalid_fields' => $invalid];
+
+        if (in_array('billing_address.state', $invalid, true)) {
+            $detail['state_received'] = Str::limit((string) $receivedState, 40, '');
+        }
+
+        return $detail;
     }
 
     /**

@@ -25,7 +25,18 @@ class InvoiceActivityLog
     private const VISIT_EVENTS = [
         'CHECKOUT_PAGE_OPENED', 'CHECKOUT_LOADED', 'CHECKOUT_LOAD_FAILED',
         'PAYA_FORM_ISSUED', 'PAYA_FORM_UNAVAILABLE', 'BANK_DETAILS_REJECTED', 'BANK_DETAILS_SECURED',
-        'PAYMENT_SUBMITTED', 'PAYMENT_ATTEMPT_FAILED', 'PAYMENT_ATTEMPT_SUCCEEDED',
+        'PAYMENT_SUBMITTED', 'PAYMENT_ATTEMPT_FAILED', 'PAYMENT_ATTEMPT_SUCCEEDED', 'BILLING_DETAILS_REJECTED',
+    ];
+
+    /** Checkout fields as a merchant would name them. */
+    private const CHECKOUT_FIELDS = [
+        'first_name'               => 'first name',
+        'last_name'                => 'last name',
+        'billing_address'          => 'billing address',
+        'billing_address.address1' => 'street address',
+        'billing_address.city'     => 'city',
+        'billing_address.state'    => 'state',
+        'billing_address.zip'      => 'ZIP code',
     ];
 
     /** Internal rows that mean nothing to a merchant, or repeat another entry. */
@@ -219,8 +230,10 @@ class InvoiceActivityLog
             'CHECKOUT_CARD_TOKENIZE_FAILED'    => ['Card details were rejected'.self::suffix($payload['message'] ?? null), 'danger'],
             'BANK_DETAILS_REJECTED'            => ['Bank details were rejected', 'danger'],
             'CHECKOUT_PAGE_ERROR'              => ['The page showed an error', 'danger'],
+            // Caught before the card went to the gateway; the payer corrects it on the page.
+            'BILLING_DETAILS_REJECTED'         => ['Billing details needed correcting'.self::suffix(self::rejectedFields($payload)), 'warning'],
             'PAYMENT_ATTEMPT_FAILED'           => match ($payload['stage'] ?? null) {
-                'validation'   => ['Payment form had missing or invalid fields', 'danger'],
+                'validation'   => ['Payment form had missing or invalid fields'.self::suffix(self::rejectedFields($payload)), 'danger'],
                 'server_error' => ['Payment failed because of a system error', 'danger'],
                 default        => ['Payment failed'.self::suffix($payload['message'] ?? null), 'danger'],
             },
@@ -386,6 +399,28 @@ class InvoiceActivityLog
     private static function short(mixed $text): ?string
     {
         return is_string($text) && trim($text) !== '' ? Str::limit(trim($text), 160) : null;
+    }
+
+    /** "state ("Fla."), ZIP code" from a rejected checkout payload; null when nothing is named. */
+    private static function rejectedFields(array $payload): ?string
+    {
+        $names = [];
+
+        foreach ((array) ($payload['invalid_fields'] ?? []) as $field) {
+            if (! is_string($field) || ! isset(self::CHECKOUT_FIELDS[$field])) {
+                continue;
+            }
+
+            $name = self::CHECKOUT_FIELDS[$field];
+
+            if ($field === 'billing_address.state' && ($payload['state_received'] ?? '') !== '') {
+                $name .= ' ("'.$payload['state_received'].'")';
+            }
+
+            $names[] = $name;
+        }
+
+        return $names === [] ? null : implode(', ', $names);
     }
 
     private static function suffix(mixed $text): string

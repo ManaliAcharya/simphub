@@ -166,6 +166,19 @@
             align-items: center;
             flex-wrap: wrap;
         }
+        .field-plain select {
+            width: 100%;
+            padding: 12px 14px;
+            border-radius: 12px;
+            border: 1px solid var(--line);
+            font: inherit;
+            background: #fff;
+            color: inherit;
+        }
+        .field-plain [aria-invalid="true"] {
+            border-color: #b91c1c;
+            box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.15);
+        }
         input {
             width: 100%;
             margin-top: 10px;

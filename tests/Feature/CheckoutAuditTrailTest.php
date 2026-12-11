@@ -222,6 +222,69 @@ class CheckoutAuditTrailTest extends TestCase
         $this->assertSame(0, AuditLog::query()->count());
     }
 
+    private function validateBilling(array $address, array $name = ['first_name' => 'Pat', 'last_name' => 'Payer']): \Illuminate\Testing\TestResponse
+    {
+        return $this->postJson("/api/v1/payment/sessions/{$this->session->hosted_url_token}/validate-billing", $name + [
+            'billing_address' => $address + ['address1' => '1 Main St', 'city' => 'Miami', 'zip' => '33101'],
+        ]);
+    }
+
+    public function test_billing_check_turns_state_variants_into_codes_without_logging(): void
+    {
+        $this->validateBilling(['state' => 'Fla.'])
+            ->assertOk()
+            ->assertJsonPath('billing_address.state', 'FL');
+
+        $this->validateBilling(['state' => 'pr'])->assertOk()->assertJsonPath('billing_address.state', 'PR');
+        $this->validateBilling(['state' => 'AE'])->assertOk();
+
+        $this->assertSame([], $this->events());
+    }
+
+    public function test_billing_check_names_the_rejected_field_and_logs_what_was_sent(): void
+    {
+        $this->validateBilling(['state' => 'Floridaa'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['billing_address.state' => 'Please choose the billing state from the list.']);
+
+        $log = AuditLog::query()->sole();
+        $this->assertSame('BILLING_DETAILS_REJECTED', $log->event_type);
+        $this->assertSame(['billing_address.state'], $log->payload['invalid_fields']);
+        $this->assertSame('Floridaa', $log->payload['state_received']);
+    }
+
+    public function test_billing_check_rejects_a_bad_zip(): void
+    {
+        $this->postJson("/api/v1/payment/sessions/{$this->session->hosted_url_token}/validate-billing", [
+            'first_name' => 'Pat', 'last_name' => 'Payer',
+            'billing_address' => ['address1' => '1 Main St', 'city' => 'Miami', 'state' => 'FL', 'zip' => '3310'],
+        ])->assertStatus(422)->assertJsonValidationErrors(['billing_address.zip']);
+
+        $log = AuditLog::query()->sole();
+        $this->assertSame(['billing_address.zip'], $log->payload['invalid_fields']);
+        $this->assertArrayNotHasKey('state_received', $log->payload);
+    }
+
+    public function test_a_submit_with_an_unknown_state_is_stopped_and_logged_with_the_value(): void
+    {
+        $this->postJson("/api/v1/payment/sessions/{$this->session->hosted_url_token}/submit", [
+            'token'           => 'tok_test',
+            'routing_rule_id' => $this->rule->id,
+            'first_name'      => 'Pat',
+            'last_name'       => 'Payer',
+            'billing_address' => ['address1' => '1 Main St', 'city' => 'Miami', 'state' => 'Flordia', 'zip' => '33101'],
+        ])->assertStatus(422)->assertJsonValidationErrors(['billing_address.state']);
+
+        $failed = AuditLog::query()->where('event_type', 'PAYMENT_ATTEMPT_FAILED')->sole();
+        $this->assertSame('validation', $failed->payload['stage']);
+        $this->assertSame(['billing_address.state'], $failed->payload['invalid_fields']);
+        $this->assertSame('Flordia', $failed->payload['state_received']);
+
+        // Nothing reached the gateway, so the session was not locked.
+        $this->assertNotContains('GATEWAY_MISCONFIGURED', $this->events());
+        $this->assertNotSame('PROCESSING', $this->session->fresh()->status);
+    }
+
     public function test_no_payment_options_records_why(): void
     {
         $this->rule->forceFill(['is_active' => false])->save();

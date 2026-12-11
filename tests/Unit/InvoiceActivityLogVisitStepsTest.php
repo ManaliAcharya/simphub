@@ -39,6 +39,28 @@ class InvoiceActivityLogVisitStepsTest extends TestCase
         $this->assertSame('danger', $visit['tone']);
     }
 
+    public function test_a_rejected_billing_field_is_named_in_the_history(): void
+    {
+        $visit = $this->visit([
+            ['BILLING_DETAILS_REJECTED', ['invalid_fields' => ['billing_address.state'], 'state_received' => 'Fla']],
+            ['PAYMENT_ATTEMPT_FAILED', ['stage' => 'validation', 'invalid_fields' => ['billing_address.zip', 'token']]],
+        ]);
+
+        $this->assertSame([
+            'Billing details needed correcting: state ("Fla")',
+            'Payment form had missing or invalid fields: ZIP code',
+        ], $visit['steps']);
+    }
+
+    public function test_older_validation_rows_without_field_names_show_as_before(): void
+    {
+        $visit = $this->visit([
+            ['PAYMENT_ATTEMPT_FAILED', ['stage' => 'validation']],
+        ]);
+
+        $this->assertSame(['Payment form had missing or invalid fields'], $visit['steps']);
+    }
+
     public function test_a_card_form_that_failed_to_load_is_still_reported(): void
     {
         $visit = $this->visit([

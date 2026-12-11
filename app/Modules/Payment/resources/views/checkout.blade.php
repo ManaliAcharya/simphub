@@ -72,12 +72,22 @@
                             </div>
                             <div class="field-plain">
                                 <label for="cardholder-state">State</label>
-                                <input id="cardholder-state" name="billing_state" type="text" maxlength="40" placeholder="FL or Florida" autocomplete="billing address-level1" required />
+                                {{-- Code as the value, full name as the text: Chrome's autofill matches either. --}}
+                                <select id="cardholder-state" name="billing_state" autocomplete="billing address-level1" required>
+                                    <option value="">Select a state</option>
+                                    @foreach (\App\Support\UsState::groups() as $group => $states)
+                                        <optgroup label="{{ $group }}">
+                                            @foreach ($states as $code => $name)
+                                                <option value="{{ $code }}">{{ $name }}</option>
+                                            @endforeach
+                                        </optgroup>
+                                    @endforeach
+                                </select>
                             </div>
                         </div>
                         <div class="field-plain" style="margin-top:8px;">
                             <label for="cardholder-zip">ZIP</label>
-                            <input id="cardholder-zip" name="billing_zip" type="text" autocomplete="billing postal-code" required />
+                            <input id="cardholder-zip" name="billing_zip" type="text" inputmode="numeric" maxlength="10" autocomplete="billing postal-code" required />
                         </div>
                     </div>
                 </div>
@@ -157,7 +167,7 @@
             {{-- Submit button — always visible below card/cash panels --}}
             <div class="actions" style="margin-top:16px;">
                 <button id="submit-button" class="primary-button" type="button" disabled>Submit payment</button>
-                <span id="submit-status" class="muted"></span>
+                <span id="submit-status" class="muted" role="status" aria-live="polite"></span>
             </div>
         </section>
         {{-- Cash / check instructions page --}}
@@ -748,7 +758,7 @@
             const billingAddress = details.invoice.billing_address || {};
             if (els.cardholderAddress1 && !els.cardholderAddress1.value) els.cardholderAddress1.value = billingAddress.address1 || '';
             if (els.cardholderCity && !els.cardholderCity.value) els.cardholderCity.value = billingAddress.city || '';
-            if (els.cardholderState && !els.cardholderState.value) els.cardholderState.value = billingAddress.state || '';
+            if (els.cardholderState && !els.cardholderState.value) selectState(billingAddress.state);
             if (els.cardholderZip && !els.cardholderZip.value) els.cardholderZip.value = billingAddress.zip || '';
 
             const amount = (details.invoice.amount_cents / 100).toFixed(2);
@@ -762,8 +772,114 @@
             renderOptions(details.payment_options || []);
         }
 
+        // Preselect the state from the invoice by code ("FL") or name ("Florida");
+        // anything else leaves "Select a state" for the payer to choose.
+        function selectState(value) {
+            const wanted = String(value || '').trim().toLowerCase();
+            if (!wanted) return;
+            const match = Array.from(els.cardholderState.options)
+                .find((o) => o.value && (o.value.toLowerCase() === wanted || o.text.toLowerCase() === wanted));
+            if (match) els.cardholderState.value = match.value;
+        }
+
+        // Server field name → input, for pointing the payer at what to fix.
+        const billingInputs = {
+            'first_name': els.cardholderFirstName,
+            'last_name': els.cardholderLastName,
+            'billing_address.address1': els.cardholderAddress1,
+            'billing_address.city': els.cardholderCity,
+            'billing_address.state': els.cardholderState,
+            'billing_address.zip': els.cardholderZip,
+        };
+
+        function clearBillingErrors() {
+            Object.values(billingInputs).forEach((input) => {
+                if (input) input.removeAttribute('aria-invalid');
+            });
+        }
+
+        Object.values(billingInputs).forEach((input) => {
+            if (!input) return;
+            const clear = () => input.removeAttribute('aria-invalid');
+            input.addEventListener('input', clear);
+            input.addEventListener('change', clear);
+        });
+
+        // True when every rejected field is a name/address field the payer can fix on
+        // the page — the card itself was never sent to the gateway.
+        function onlyBillingErrors(errors) {
+            const keys = Object.keys(errors || {});
+            return keys.length > 0 && keys.every((key) => key === 'billing_address' || key in billingInputs);
+        }
+
+        // Marks the rejected fields, focuses the first, and returns its message.
+        function showBillingErrors(errors) {
+            clearBillingErrors();
+            let first = null;
+            let message = '';
+            Object.keys(errors || {}).forEach((key) => {
+                const input = billingInputs[key];
+                if (!input) return;
+                input.setAttribute('aria-invalid', 'true');
+                if (!first) {
+                    first = input;
+                    message = (errors[key] && errors[key][0]) || '';
+                }
+            });
+            if (first) first.focus();
+            return message || 'Please check the billing details and try again.';
+        }
+
+        // Checks name and billing address before the card goes to the gateway, so a
+        // wrong address never costs the payer their card details.
+        async function checkBillingDetails() {
+            let response;
+            try {
+                response = await fetch(`/api/v1/payment/sessions/${sessionToken}/validate-billing`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
+                        'X-Checkout-Visit': visitId,
+                    },
+                    body: JSON.stringify(state.cardholder),
+                });
+            } catch (e) {
+                els.submitStatus.textContent = 'Network error. Please check your connection and try again.';
+                track('request_failed', { ...optionDetail(state.selectedOption), step: 'validate_billing', message: e && e.message });
+                return false;
+            }
+
+            let payload = {};
+            try { payload = await response.json(); } catch (e) { payload = {}; }
+
+            if (response.status === 422 && payload.errors) {
+                els.submitStatus.textContent = showBillingErrors(payload.errors);
+                track('submit_blocked', {
+                    ...optionDetail(state.selectedOption),
+                    reason: 'invalid_billing_details',
+                    message: els.submitStatus.textContent,
+                    invalid_fields: Object.keys(payload.errors).join(','),
+                });
+                return false;
+            }
+
+            if (!response.ok) {
+                // Not an address problem — let the submit report the real error.
+                return true;
+            }
+
+            clearBillingErrors();
+            if (payload.billing_address) {
+                state.cardholder.billing_address = { ...state.cardholder.billing_address, ...payload.billing_address };
+            }
+            return true;
+        }
+
         function resetToken(message = '') {
             state.token = '';
+            state.cardTokenReusable = false;
             els.submitButton.disabled = true;
             els.submitStatus.textContent = message;
         }
@@ -1040,6 +1156,7 @@
             switch (resp.status) {
                 case 'success':
                     state.token = resp.token || '';
+                    state.cardTokenReusable = false;
                     track('card_tokenized', { gateway });
                     submitPayment();
                     return;
@@ -1234,9 +1351,27 @@
                 payload = {};
             }
 
+            if (!response.ok && response.status === 422 && onlyBillingErrors(payload.errors)) {
+                // Rejected before any charge was attempted, so the secured card (or bank)
+                // token is still good: keep it, and the next Submit reuses it instead of
+                // asking for the card again. No redirect — the payer just fixes the field.
+                els.submitStatus.textContent = showBillingErrors(payload.errors)
+                    + (state.selectedOption.hosted_fields.metadata.mode === 'tokenizer' ? ' Your card details are kept.' : '');
+                state.cardTokenReusable = !!state.token;
+                els.submitButton.disabled = false;
+                track('payment_failed_shown', {
+                    ...optionDetail(state.selectedOption),
+                    status: String(response.status),
+                    message: els.submitStatus.textContent,
+                    invalid_fields: Object.keys(payload.errors).join(','),
+                });
+                return;
+            }
+
             if (!response.ok) {
                 els.submitStatus.textContent = payload.message || 'Payment failed.';
                 els.submitButton.disabled = false;
+                state.cardTokenReusable = false;
                 track('payment_failed_shown', { ...optionDetail(state.selectedOption), status: String(response.status), message: els.submitStatus.textContent });
                 const cancelUrl = state.details?.invoice?.cancel_redirect_url;
                 if (cancelUrl) {
@@ -1275,6 +1410,7 @@
                 const firstName = els.cardholderFirstName ? els.cardholderFirstName.value.trim() : '';
                 const lastName  = els.cardholderLastName  ? els.cardholderLastName.value.trim()  : '';
                 if (!firstName || !lastName) {
+                    showBillingErrors(Object.fromEntries([['first_name', firstName], ['last_name', lastName]].filter(([, v]) => !v).map(([k]) => [k, []])));
                     els.submitStatus.textContent = "Please enter the payer's first and last name.";
                     blocked('missing_name');
                     return;
@@ -1284,7 +1420,10 @@
                 const city     = els.cardholderCity      ? els.cardholderCity.value.trim()      : '';
                 const stateAbbr = els.cardholderState    ? els.cardholderState.value.trim()     : '';
                 const zip      = els.cardholderZip       ? els.cardholderZip.value.trim()       : '';
-                if (!address1 || !city || !stateAbbr || !zip) {
+                const missing = { 'billing_address.address1': address1, 'billing_address.city': city, 'billing_address.state': stateAbbr, 'billing_address.zip': zip };
+                const missingKeys = Object.keys(missing).filter((key) => !missing[key]);
+                if (missingKeys.length) {
+                    showBillingErrors(Object.fromEntries(missingKeys.map((key) => [key, []])));
                     els.submitStatus.textContent = 'Please enter the full billing address.';
                     blocked('missing_billing_address');
                     return;
@@ -1301,6 +1440,17 @@
                     },
                 };
             }
+
+            // Address first: if it needs fixing, the card is still in the secure fields
+            // and has not been sent anywhere.
+            els.submitButton.disabled = true;
+            els.submitStatus.textContent = 'Checking billing details...';
+            const billingOk = await checkBillingDetails();
+            els.submitButton.disabled = false;
+            if (!billingOk) {
+                return;
+            }
+            els.submitStatus.textContent = '';
 
             // Paya ACH: token from iframe postMessage OR tokenise custom form inputs
             if (mode === 'paya_ach') {
@@ -1359,6 +1509,13 @@
             }
 
             if (mode === 'tokenizer') {
+                // The card was already secured and only the address was rejected: reuse
+                // that token rather than making the payer enter the card again.
+                if (state.cardTokenReusable && state.token) {
+                    state.cardTokenReusable = false;
+                    await submitPayment();
+                    return;
+                }
                 if (!state.fluidpayTokenizer || typeof state.fluidpayTokenizer.submit !== 'function') {
                     els.submitStatus.textContent = 'FluidPay tokenizer is not ready yet.';
                     blocked('tokenizer_not_ready');
