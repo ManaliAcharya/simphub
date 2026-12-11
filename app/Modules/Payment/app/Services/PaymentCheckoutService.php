@@ -361,7 +361,8 @@ class PaymentCheckoutService
         return [
             'address1' => $billAddr['address1'] !== '' ? $billAddr['address1'] : $shipAddr['address1'],
             'city'     => $billAddr['city']     !== '' ? $billAddr['city']     : $shipAddr['city'],
-            'state'    => $billAddr['state']    !== '' ? $billAddr['state']    : $shipAddr['state'],
+            // As a 2-letter code, so the State dropdown can preselect it ("Fla." → "FL").
+            'state'    => \App\Support\UsState::toCode($billAddr['state'] !== '' ? $billAddr['state'] : $shipAddr['state']),
             'zip'      => $billAddr['zip']      !== '' ? $billAddr['zip']      : $shipAddr['zip'],
         ];
     }
