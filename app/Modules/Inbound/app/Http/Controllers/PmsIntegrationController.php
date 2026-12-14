@@ -895,9 +895,12 @@ class PmsIntegrationController extends Controller
             return $invoice;
         });
 
-
+        // Pay on terminal (TerminalHub card-present): only for a signed-in merchant (never on
+        // a share link) whose card payments are on.
+        $cardPresent = $client && ! $openedViaShareLink ? $this->cardPresentForList($client, $invoices) : null;
 
         return view('inbound::pms-integration', [
+            'cardPresent' => $cardPresent,
             'provider' => $provider,
             'providerLabel' => $connector->label(),
             'client' => $client,
@@ -926,4 +929,52 @@ class PmsIntegrationController extends Controller
         ]);
     }
 
+    /**
+     * Terminal status of every listed invoice, and for each invoice that can be paid on a
+     * terminal now, what would be charged (amount + fee from the client's card fee settings).
+     * Null when card payments are off or not set up.
+     *
+     * @return ?array{terminals: list<array>, terminals_error: ?string, statuses: array<string, array>, quotes: array<string, array>}
+     */
+    private function cardPresentForList(Client $client, $invoices): ?array
+    {
+        $merchant = \Modules\Inbound\Models\TerminalHubMerchant::activeFor($client->id);
+        if (! $merchant || ! app(\Modules\Inbound\Services\CardPresent\CardPresentConfig::class)->isConfigured()) {
+            return null;
+        }
+
+        try {
+            $payments  = app(\Modules\Inbound\Services\CardPresent\CardPresentPayments::class);
+            $terminals = $payments->terminals($merchant);
+            $ids       = $invoices->pluck('id')->map(fn ($id) => (string) $id)->all();
+            $statuses  = \Modules\Inbound\Services\CardPresent\CardPresentInvoiceStatus::for($ids);
+
+            // An invoice with an open or paid terminal payment gets no new one.
+            $free = array_values(array_filter($ids, function (string $id) use ($statuses) {
+                $status = $statuses[$id] ?? null;
+
+                return $status === null || ! $status['blocks'];
+            }));
+
+            $quotes = [];
+            // The list loads only a few columns; the fee rules need the whole invoice.
+            Invoice::query()->whereIn('id', $free)->get()->each(function (Invoice $invoice) use ($payments, $client, &$quotes) {
+                $quote = $payments->quote($client, $invoice, checkOpen: false);
+                if ($quote['ok']) {
+                    $quotes[(string) $invoice->id] = $quote;
+                }
+            });
+
+            return [
+                'terminals'       => \Modules\Inbound\Services\CardPresent\CardPresentPayments::activeTerminals($terminals['items']),
+                'terminals_error' => $terminals['error'],
+                'statuses'        => $statuses,
+                'quotes'          => $quotes,
+            ];
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Pay on terminal: invoice list data failed', ['client_id' => $client->id, 'error' => $e->getMessage()]);
+
+            return null;
+        }
+    }
 }

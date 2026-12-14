@@ -10,7 +10,15 @@ use Illuminate\View\View;
 use Modules\Audit\Services\AuditLogger;
 use Modules\Inbound\Models\Client;
 use Modules\Inbound\Models\TerminalHubApiLog;
+use Modules\Inbound\Models\TerminalHubEvent;
+use Modules\Inbound\Models\TerminalHubMerchant;
+use Modules\Inbound\Models\TerminalHubPayment;
+use Modules\Inbound\Models\TerminalHubRequest;
 use Modules\Inbound\Models\TerminalProvisioning;
+use Modules\Inbound\Services\CardPresent\CardPresentClient;
+use Modules\Inbound\Services\CardPresent\CardPresentActor;
+use Modules\Inbound\Services\CardPresent\CardPresentConfig;
+use Modules\Inbound\Services\CardPresent\CardPresentPayments;
 use Modules\Inbound\Services\TerminalHubClient;
 
 /**
@@ -175,6 +183,113 @@ class TerminalHubController extends Controller
             'knownMids' => $known->map(fn ($p) => (string) ($p->merchant['merchantNo'] ?? ''))->filter()->unique()->values()->all(),
             'knownTids' => $known->flatMap(fn ($p) => array_column((array) $p->terminals, 'terminalNo'))->filter()->unique()->values()->all(),
         ]);
+    }
+
+    /** What the "Card payments" tab can run against TerminalHub's card-present API. */
+    public const CARD_CALLS = [
+        'events'       => ['label' => 'Read events', 'call' => 'GET /v1/cp/events'],
+        'webhook-test' => ['label' => 'Send a test webhook', 'call' => 'POST /v1/cp/webhooks/test'],
+        'merchant'     => ['label' => 'This merchant’s status', 'call' => 'GET /v1/cp/merchants/{smid}'],
+        'terminals'    => ['label' => 'This merchant’s terminals', 'call' => 'GET /v1/cp/merchants/{smid}/terminals'],
+    ];
+
+    /**
+     * "Card payments" tab (admins only: events and the test webhook are not per client):
+     * setup status, the URLs to give ITL, a few signed test calls and the events received.
+     */
+    public function cardPayments(Request $request, CardPresentClient $cardPresent, CardPresentPayments $payments, string $clientId): View
+    {
+        $this->adminOnly();
+        $client = $this->client($clientId);
+        $config = $cardPresent->config();
+        $smid   = CardPresentConfig::merchantIdFor($client);
+
+        $merchant  = TerminalHubMerchant::query()->where('client_id', $client->id)->first();
+        $terminals = ['ok' => false, 'items' => [], 'error' => null];
+        if ($merchant?->isActive() && $config->isConfigured()) {
+            $terminals = $payments->terminals($merchant, fresh: $request->boolean('refresh'));
+        }
+        $sales = TerminalHubPayment::query()->where('client_id', $client->id)->where('type', 'sale')
+            ->where('status', 'approved')->latest('updated_at')->limit(25)->get();
+
+        return $this->page($client, [
+            'tab'  => 'card',
+            'card' => [
+                'problems'    => $config->problems(),
+                'sandbox'     => $config->isSandbox(),
+                'keyId'       => $config->keyId(),
+                'publicKids'  => array_keys($config->publicKeys()),
+                'smid'        => $smid,
+                'webhookUrl'  => $config->webhookUrl(),
+                'priceUrl'    => $config->priceUrl(),
+                'webhookOk'   => CardPresentConfig::registrable($config->webhookUrl()),
+                'priceOk'     => CardPresentConfig::registrable($config->priceUrl()),
+                'calls'       => self::CARD_CALLS,
+                'result'      => session('cardResult'),
+                'events'      => TerminalHubEvent::query()
+                    ->where(fn ($q) => $q->where('simphub_merchant_id', $smid)->orWhereNull('simphub_merchant_id'))
+                    ->latest('id')->limit(25)->get(),
+                'payments'    => TerminalHubPayment::query()->where('simphub_merchant_id', $smid)->latest('updated_at')->limit(25)->get(),
+                'merchant'    => $merchant,
+                'knownMids'   => TerminalProvisioning::query()->where('client_id', $client->id)->latest()->get()
+                    ->map(fn ($p) => (string) ($p->merchant['merchantNo'] ?? ''))->filter()->unique()->values()->all(),
+                'settingLabels' => CardPresentPayments::SETTINGS,
+                'terminals'   => $terminals,
+                'active'      => CardPresentPayments::activeTerminals($terminals['items']),
+                'waiting'     => CardPresentPayments::waitingTerminals($terminals['items']),
+                'revoked'     => array_values(array_filter($terminals['items'], fn ($t) => ($t['status'] ?? '') === 'revoked')),
+                // Needs checking: unknown (pending_review) or flagged payments.
+                'needsChecking' => TerminalHubPayment::query()->where('client_id', $client->id)
+                    ->where(fn ($q) => $q->where('status', 'pending_review')->orWhere('needs_review', true))
+                    ->latest('updated_at')->get(),
+                'sales'       => $sales,
+                'refundable'  => $sales->mapWithKeys(fn ($s) => [$s->payment_id => $payments->refundableCents($s)])->all(),
+                'followUps'   => TerminalHubPayment::query()->where('client_id', $client->id)->whereIn('type', ['void', 'refund'])
+                    ->latest('updated_at')->limit(25)->get(),
+                'requests'    => TerminalHubRequest::query()->where('client_id', $client->id)
+                    ->whereIn('status', [TerminalHubRequest::STATUS_AWAITING_APPROVAL, TerminalHubRequest::STATUS_UNKNOWN])
+                    ->latest('id')->get(),
+                'actor'       => CardPresentActor::current(),
+            ],
+        ]);
+    }
+
+    public function cardPaymentsRun(Request $request, CardPresentClient $cardPresent, string $clientId): RedirectResponse
+    {
+        $this->adminOnly();
+        $client = $this->client($clientId);
+        $call   = (string) $request->input('call');
+        abort_unless(isset(self::CARD_CALLS[$call]), 404);
+
+        $smid   = CardPresentConfig::merchantIdFor($client);
+        $cp     = $cardPresent->forClient($client->id);
+        $result = match ($call) {
+            'events'       => $cp->events(),
+            'webhook-test' => $cp->webhookTest(),
+            'merchant'     => $cp->merchant($smid),
+            'terminals'    => $cp->terminals($smid),
+        };
+
+        $raw = $result['raw'];
+        $decoded = is_string($raw) ? json_decode($raw, true) : null;
+
+        return redirect()->route('inbound.clients.terminals.card', $client->id)->with('cardResult', [
+            'call'     => $call,
+            'label'    => self::CARD_CALLS[$call]['call'],
+            'status'   => $result['status'],
+            'verified' => $result['verified'],
+            'ok'       => $result['ok'],
+            'error'    => $result['error'],
+            'ms'       => $result['ms'],
+            'body'     => is_array($decoded)
+                ? json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)
+                : mb_substr((string) $raw, 0, 20000),
+        ]);
+    }
+
+    private function adminOnly(): void
+    {
+        abort_if(auth()->user()?->isAgent() ?? true, 403);
     }
 
     private function page(Client $client, array $extra = []): View

@@ -213,6 +213,16 @@ return [
         'client_secret' => env('TERMINALHUB_CLIENT_SECRET'),
         // TerminalHub stops a provisioning call itself at 75s, so wait longer than that.
         'timeout'       => (int) env('TERMINALHUB_TIMEOUT', 90),
+
+        // Card-present API (/v1/cp, developer guide v2026.12.10.1). SimpHub signs every call
+        // with its own ECDSA P-256 key. The private key is a secret: PEM with real or "\n"
+        // line breaks, or the PEM base64-encoded. Sandbox key id: shk_sandbox_itl.
+        'signing_key_id'      => env('TERMINALHUB_SIGNING_KEY_ID'),
+        'signing_private_key' => env('TERMINALHUB_SIGNING_PRIVATE_KEY'),
+        // TerminalHub's public keys, as JSON {"kid": "PEM"}. Empty on the sandbox URL means
+        // TerminalHub's published sandbox key (thk_sandbox_2026_12); production must set it.
+        'public_keys'         => env('TERMINALHUB_PUBLIC_KEYS'),
+        'cp_timeout'          => (int) env('TERMINALHUB_CP_TIMEOUT', 30),
     ],
 
     'payment' => [

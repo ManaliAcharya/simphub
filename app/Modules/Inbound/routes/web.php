@@ -4,6 +4,8 @@ use Illuminate\Support\Facades\Route;
 use Modules\Boarding\Http\Controllers\Admin\ClientController as BoardingAdminClientController;
 use Modules\Boarding\Http\Controllers\Portal\ClientPortalController as BoardingClientPortalController;
 use Modules\Inbound\Http\Controllers\AdvancedMdIntegrationController;
+use Modules\Inbound\Http\Controllers\CardPaymentsAdminController;
+use Modules\Inbound\Http\Controllers\TerminalPayController;
 use Modules\Inbound\Http\Controllers\ClientConfigController;
 use Modules\Inbound\Http\Controllers\ClioAuthController;
 use Modules\Inbound\Http\Controllers\InvoiceHistoryController;
@@ -54,6 +56,17 @@ Route::middleware('web')->group(function (): void {
             Route::get('/{client_id}/terminals/api-test', [TerminalHubController::class, 'apiTest'])
                 ->middleware('throttle:30,1')
                 ->name('terminals.api-test');
+            // Card payments (TerminalHub card-present): setup, URLs for ITL, signed test calls. Admins only.
+            Route::get('/{client_id}/terminals/card-payments', [TerminalHubController::class, 'cardPayments'])
+                ->name('terminals.card');
+            Route::post('/{client_id}/terminals/card-payments', [TerminalHubController::class, 'cardPaymentsRun'])
+                ->middleware('throttle:20,1')
+                ->name('terminals.card.run');
+            // Card payments actions: merchant on/off, settings, terminals, void/refund, needs checking.
+            Route::post('/{client_id}/terminals/card-payments/{action}', [CardPaymentsAdminController::class, 'handle'])
+                ->where('action', implode('|', CardPaymentsAdminController::ACTIONS))
+                ->middleware('throttle:30,1')
+                ->name('terminals.card.action');
         });
 
         // ── Boarding (ISO) client admin pages — additional to the shared flow above ──
@@ -97,6 +110,11 @@ Route::middleware('web')->group(function (): void {
             Route::post('/{pms_client_id}/invoices/{invoice}/resend', [ClientConfigController::class, 'resendInvoice'])->name('resend-invoice');
             Route::post('/{pms_client_id}/invoices/{invoice}/reminders', [ClientConfigController::class, 'updateInvoiceReminders'])->name('invoice-reminders');
             Route::get('/{pms_client_id}/invoices/{invoice}/history', [InvoiceHistoryController::class, 'show'])->name('invoice-history');
+            // Pay on terminal (TerminalHub card-present) from the invoice list.
+            Route::post('/{pms_client_id}/invoices/{invoice}/terminal-pay', [TerminalPayController::class, 'send'])->middleware('throttle:20,1')->name('terminal-pay');
+            Route::post('/{pms_client_id}/invoices/{invoice}/terminal-withdraw', [TerminalPayController::class, 'withdraw'])->middleware('throttle:20,1')->name('terminal-withdraw');
+            Route::post('/{pms_client_id}/invoices/{invoice}/terminal-retry', [TerminalPayController::class, 'retry'])->middleware('throttle:20,1')->name('terminal-retry');
+            Route::get('/{pms_client_id}/invoices/terminal-status', [TerminalPayController::class, 'status'])->middleware('throttle:120,1')->name('terminal-status');
 
         });
     });

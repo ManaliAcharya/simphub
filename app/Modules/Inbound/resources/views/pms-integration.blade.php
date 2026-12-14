@@ -3032,6 +3032,38 @@
                                                     </form>
                                                 @endif
 
+                                                {{-- Pay on terminal: the customer taps their card on the merchant's N96 (TerminalHub). --}}
+                                                @if ($cardPresent && isset($cardPresent['quotes'][$invoice->id]))
+                                                    @php $quote = $cardPresent['quotes'][$invoice->id]; @endphp
+                                                    <details class="ia-more">
+                                                        <summary class="ia-btn" aria-label="Pay {{ $linkFor }} on a card terminal">Pay on terminal <span aria-hidden="true">&#9662;</span></summary>
+                                                        <div class="ia-menu" style="min-width:260px;padding:12px;">
+                                                            @if ($cardPresent['terminals'] === [])
+                                                                <p style="margin:0;font-size:13px;color:#4b5563;">{{ $cardPresent['terminals_error'] ?? 'No active terminal. Ask your SimpHub admin to approve one.' }}</p>
+                                                            @else
+                                                                <form action="{{ route('inbound.clients.terminal-pay', ['pms_client_id' => $client->pms_client_id, 'invoice' => $invoice->id]) }}" method="POST">
+                                                                    @csrf
+                                                                    <dl style="margin:0 0 10px;font-size:13px;display:grid;grid-template-columns:auto auto;gap:2px 12px;">
+                                                                        <dt>Invoice</dt><dd style="margin:0;text-align:right;">${{ number_format($quote['amount_cents'] / 100, 2) }}</dd>
+                                                                        <dt>Card fee</dt><dd style="margin:0;text-align:right;">${{ number_format($quote['fee_cents'] / 100, 2) }}</dd>
+                                                                        <dt style="font-weight:700;">Customer pays</dt><dd style="margin:0;text-align:right;font-weight:700;">${{ number_format($quote['total_cents'] / 100, 2) }}</dd>
+                                                                    </dl>
+                                                                    <label for="pos-{{ $invoice->id }}" style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">Terminal</label>
+                                                                    <select id="pos-{{ $invoice->id }}" name="pos" style="width:100%;padding:6px 8px;border:1px solid #d6dce5;border-radius:6px;font-size:13px;margin-bottom:10px;">
+                                                                        @foreach ($cardPresent['terminals'] as $terminal)
+                                                                            <option value="{{ $terminal['pos_terminal_id'] }}">{{ $terminal['label'] ?? 'Terminal' }}{{ ($terminal['online'] ?? false) ? '' : ' (offline: it waits until the terminal is back)' }}</option>
+                                                                        @endforeach
+                                                                        @if (count($cardPresent['terminals']) > 1)
+                                                                            <option value="">Every terminal</option>
+                                                                        @endif
+                                                                    </select>
+                                                                    <button type="submit" class="ia-btn ia-primary" style="width:100%;justify-content:center;">Send ${{ number_format($quote['total_cents'] / 100, 2) }} to terminal</button>
+                                                                </form>
+                                                            @endif
+                                                        </div>
+                                                    </details>
+                                                @endif
+
                                                 {{-- Everything that has happened to this invoice so far, in plain words. --}}
                                                 <button type="button" class="ia-btn js-invoice-history"
                                                     data-url="{{ route('inbound.clients.invoice-history', ['pms_client_id' => $client->pms_client_id, 'invoice' => $invoice->id]) }}"
@@ -3068,6 +3100,39 @@
                                                     </details>
                                                 @endif
                                             </div>
+
+                                            {{-- Terminal payment status, kept current while one is open. --}}
+                                            @php $terminalStatus = $cardPresent['statuses'][$invoice->id] ?? null; @endphp
+                                            @if ($cardPresent && $terminalStatus)
+                                                @php
+                                                    $terminalTone = [
+                                                        'success' => 'background:#dcfce7;color:#166534;',
+                                                        'warning' => 'background:#fef3c7;color:#92400e;',
+                                                        'info'    => 'background:#dbeafe;color:#1e40af;',
+                                                        'neutral' => 'background:#f3f4f6;color:#374151;',
+                                                    ][$terminalStatus['tone']] ?? '';
+                                                @endphp
+                                                <div class="js-terminal-status" data-invoice="{{ $invoice->id }}" data-version="{{ $terminalStatus['version'] }}"
+                                                    data-open="{{ $terminalStatus['open'] ? '1' : '0' }}" style="margin-top:8px;" aria-live="polite">
+                                                    <span style="display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;{{ $terminalTone }}">{{ $terminalStatus['label'] }}</span>
+                                                    @if ($terminalStatus['detail'])
+                                                        <div style="font-size:12px;color:#4b5563;margin-top:2px;max-width:240px;">{{ $terminalStatus['detail'] }}</div>
+                                                    @endif
+                                                    @if ($terminalStatus['can_withdraw'])
+                                                        <form action="{{ route('inbound.clients.terminal-withdraw', ['pms_client_id' => $client->pms_client_id, 'invoice' => $invoice->id]) }}" method="POST" style="display:inline;"
+                                                            onsubmit="return confirm('Withdraw this payment from the terminal?');">
+                                                            @csrf
+                                                            <button type="submit" class="ia-btn" style="margin-top:4px;" aria-label="Withdraw the terminal payment for {{ $linkFor }}">Withdraw</button>
+                                                        </form>
+                                                    @endif
+                                                    @if ($terminalStatus['retry_request_id'])
+                                                        <form action="{{ route('inbound.clients.terminal-retry', ['pms_client_id' => $client->pms_client_id, 'invoice' => $invoice->id]) }}" method="POST" style="display:inline;">
+                                                            @csrf
+                                                            <button type="submit" class="ia-btn" style="margin-top:4px;" aria-label="Check the terminal payment for {{ $linkFor }} again">Check again</button>
+                                                        </form>
+                                                    @endif
+                                                </div>
+                                            @endif
                                         </td>
                                     </tr>
                                 @empty
@@ -3102,6 +3167,32 @@
                                 }
                             });
                         </script>
+                        @if ($cardPresent)
+                            {{-- While a terminal payment is open, ask every 5 seconds whether it moved on
+                                 (on the terminal, paying, paid...) and reload the list when it did. --}}
+                            <script>
+                                (function () {
+                                    var url = @json(route('inbound.clients.terminal-status', ['pms_client_id' => $client->pms_client_id]));
+                                    var tick = function () {
+                                        var open = Array.prototype.slice.call(document.querySelectorAll('.js-terminal-status[data-open="1"]'));
+                                        if (!open.length) { return; }
+                                        var query = open.map(function (el) { return 'ids[]=' + encodeURIComponent(el.dataset.invoice); }).join('&');
+                                        fetch(url + '?' + query, { headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
+                                            .then(function (r) { return r.ok ? r.json() : null; })
+                                            .then(function (data) {
+                                                if (!data) { setTimeout(tick, 15000); return; }
+                                                var changed = open.some(function (el) {
+                                                    var s = data.statuses[el.dataset.invoice];
+                                                    return !s || s.version !== el.dataset.version;
+                                                });
+                                                if (changed) { window.location.reload(); } else { setTimeout(tick, 5000); }
+                                            })
+                                            .catch(function () { setTimeout(tick, 15000); });
+                                    };
+                                    setTimeout(tick, 5000);
+                                })();
+                            </script>
+                        @endif
 
                         {{-- Invoice history: filled from the audit log when "History" is clicked. --}}
                         <style>

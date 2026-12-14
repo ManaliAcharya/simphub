@@ -62,7 +62,7 @@
         .section-head .section-title { margin-bottom: 12px; }
         .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
-        .mode-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 8px; }
+        .mode-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 8px; }
         @media (max-width: 640px) { .mode-tabs { grid-template-columns: 1fr; } }
         .test-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 20px; }
         @media (max-width: 800px) { .test-grid { grid-template-columns: 1fr; } }
@@ -137,6 +137,9 @@
             <a href="{{ route('inbound.clients.terminals', $client->id) }}" class="mode-tab" @if ($tab === 'new') aria-current="page" @endif>Provision new</a>
             <a href="{{ route('inbound.clients.terminals.device', $client->id) }}" class="mode-tab" @if ($tab === 'link') aria-current="page" @endif>Link existing</a>
             <a href="{{ route('inbound.clients.terminals.api-test', $client->id) }}" class="mode-tab" @if ($tab === 'test') aria-current="page" @endif>API test</a>
+            @unless (auth()->user()?->isAgent())
+                <a href="{{ route('inbound.clients.terminals.card', $client->id) }}" class="mode-tab" @if ($tab === 'card') aria-current="page" @endif>Card payments</a>
+            @endunless
         </nav>
 
         @if ($tab === 'link')
@@ -211,6 +214,8 @@
             @endif
         @elseif ($tab === 'test')
             @include('inbound::clients.partials.terminal-api-test')
+        @elseif ($tab === 'card')
+            @include('inbound::clients.partials.terminal-card-payments')
         @else
         <form method="POST" action="{{ route('inbound.clients.terminals.provision', $client->id) }}" id="provision-form" novalidate>
             @csrf

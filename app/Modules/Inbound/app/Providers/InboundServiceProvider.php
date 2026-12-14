@@ -109,6 +109,12 @@ class InboundServiceProvider extends ModuleServiceProvider
                 ->withoutOverlapping()
                 ->onOneServer();
 
+            // TerminalHub card-present: catch up on missed webhooks and retry failed events.
+            // Does nothing until the TERMINALHUB_SIGNING_* keys are set.
+            $schedule->command('terminalhub:poll-events')->everyFiveMinutes()
+                ->withoutOverlapping()
+                ->onOneServer();
+
             // Monthly subscription links go out on the 1st; runs daily to catch up after downtime.
             $schedule->command('subscriptions:bill')->dailyAt('06:00')
                 ->withoutOverlapping()
