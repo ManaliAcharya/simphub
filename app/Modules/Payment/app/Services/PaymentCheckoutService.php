@@ -885,6 +885,17 @@ class PaymentCheckoutService
      * calculateRoundedFeeCents) is the same code submit() calls, so only this gating logic
      * needs to stay in sync if submit()'s fee rules ever change.
      */
+    /**
+     * The fee for paying this invoice by card on a TerminalHub terminal: the client's card
+     * fee settings exactly as checkout applies them (surcharge on/off, QB per-invoice
+     * override, exact-cent rounding). A QB Multi-MID route belongs to an online gateway's
+     * MID, so it plays no part here.
+     */
+    public function cardPresentFeeCents(Invoice $invoice, Client $client, int $invoiceCents): int
+    {
+        return $this->previewFeeCents($invoice, $client, null, 'CARD', $invoiceCents);
+    }
+
     private function previewFeeCents(Invoice $invoice, ?Client $feeClient, ?ClientMidRoute $qbMidRoute, string $paymentMethod, int $invoiceCents): int
     {
         if (! $feeClient) {

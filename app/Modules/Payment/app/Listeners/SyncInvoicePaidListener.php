@@ -629,8 +629,9 @@ class SyncInvoicePaidListener
     private function wavePaymentMethod(string $gateway): string
     {
         return match (strtolower($gateway)) {
-            'fluidpay' => 'CREDIT_CARD',
-            'paya'     => 'BANK_TRANSFER',
+            'fluidpay'    => 'CREDIT_CARD',
+            'terminalhub' => 'CREDIT_CARD', // card tapped on a TerminalHub terminal
+            'paya'        => 'BANK_TRANSFER',
             default    => 'OTHER',
         };
     }

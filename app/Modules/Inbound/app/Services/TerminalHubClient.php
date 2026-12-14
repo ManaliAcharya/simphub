@@ -588,13 +588,13 @@ class TerminalHubClient
      * Sends one call and records it in terminalhub_api_logs: what SimpHub sent and what
      * TerminalHub answered (or that it didn't). Secrets are never stored: the Authorization
      * header is replaced and an issued access_token is masked. A logging failure never
-     * breaks the call itself.
+     * breaks the call itself. Public so the card-present client logs to the same table.
      *
      * @param  callable(): Response  $send
      *
      * @throws ConnectionException
      */
-    private function logged(string $kind, string $method, string $url, array $headers, ?array $body, ?string $idempotencyKey, callable $send): Response
+    public function logged(string $kind, string $method, string $url, array $headers, ?array $body, ?string $idempotencyKey, callable $send): Response
     {
         $started  = microtime(true);
         $response = null;

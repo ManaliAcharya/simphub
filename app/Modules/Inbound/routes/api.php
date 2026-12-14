@@ -8,6 +8,7 @@ use Modules\Inbound\Http\Controllers\EmailConfigController;
 use Modules\Inbound\Http\Controllers\InvoiceIngestionController;
 use Modules\Inbound\Http\Controllers\MindbodyWebhookController;
 use Modules\Inbound\Http\Controllers\SubscriptionController;
+use Modules\Inbound\Http\Controllers\TerminalHubCallbackController;
 use Modules\Inbound\Http\Controllers\WebhookController;
 use Modules\Inbound\Http\Middleware\CrmApiAuth;
 use Modules\Inbound\Http\Middleware\SubscriptionApiAuth;
@@ -39,4 +40,14 @@ Route::prefix('v1/subscriptions')
         Route::post('/subscribe',   [SubscriptionController::class, 'subscribe'])->name('subscribe');
         Route::post('/unsubscribe', [SubscriptionController::class, 'unsubscribe'])->name('unsubscribe');
         Route::post('/update-amount', [SubscriptionController::class, 'updateAmount'])->name('update-amount');
+    });
+
+// TerminalHub card-present: the webhook receiver and ad-hoc price URL TerminalHub calls.
+// Public; every call is checked against TerminalHub's signature in the controller.
+Route::prefix('v1/terminalhub')
+    ->name('terminalhub.cp.')
+    ->middleware('throttle:300,1')
+    ->group(function () {
+        Route::post('/webhook', [TerminalHubCallbackController::class, 'webhook'])->name('webhook');
+        Route::post('/price', [TerminalHubCallbackController::class, 'price'])->name('price');
     });
