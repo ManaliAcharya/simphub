@@ -305,6 +305,37 @@ class AgentRoleTest extends TestCase
         $this->assertDatabaseMissing('merchant_sessions', ['client_account_id' => $account->id]);
     }
 
+    public function test_viewing_an_inactive_client_goes_back_to_the_list_with_a_message(): void
+    {
+        $admin   = $this->user(UserRole::Admin, superAdmin: true);
+        $account = $this->account($this->client('Closed Firm'));
+        $account->forceFill(['is_active' => false])->save();
+
+        $this->actingAs($admin)
+            ->from(route('inbound.clients.index'))
+            ->post(route('admin.impersonate.start', $account->id))
+            ->assertRedirect(route('inbound.clients.index'))
+            ->assertSessionHas('error', 'This client is inactive. Activate it first to view it as client.');
+
+        $this->assertDatabaseMissing('merchant_sessions', ['client_account_id' => $account->id]);
+
+        // The list shows the button greyed out, with the reason.
+        $this->actingAs($admin)->get(route('inbound.clients.index'))
+            ->assertOk()
+            ->assertSee('Activate this client first to view it as client.');
+    }
+
+    public function test_viewing_a_suspended_client_is_refused_with_a_message(): void
+    {
+        $account = $this->account($this->client('Suspended Firm'));
+        $account->forceFill(['is_suspended' => true])->save();
+
+        $this->actingAs($this->user(UserRole::Admin, superAdmin: true))
+            ->post(route('admin.impersonate.start', $account->id))
+            ->assertRedirect()
+            ->assertSessionHas('error', "This client is suspended, so it can't be viewed as client.");
+    }
+
     public function test_agent_can_view_as_their_own_client_without_super_admin(): void
     {
         $agent = $this->user(UserRole::Agent);

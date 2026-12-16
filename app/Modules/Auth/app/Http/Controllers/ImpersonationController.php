@@ -27,6 +27,15 @@ class ImpersonationController extends Controller
     {
         Gate::authorize('view-as-client', $clientAccount);
 
+        // An inactive or suspended client can't be viewed: say so on the client list
+        // instead of an error page.
+        if (! $clientAccount->is_active || $clientAccount->is_suspended) {
+            return redirect()->back(fallback: route('inbound.clients.index'))->with('error',
+                $clientAccount->is_suspended
+                    ? 'This client is suspended, so it can\'t be viewed as client.'
+                    : 'This client is inactive. Activate it first to view it as client.');
+        }
+
         $result = $this->impersonationService->start(
             admin: Auth::user(),
             clientAccount: $clientAccount,

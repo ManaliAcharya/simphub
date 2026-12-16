@@ -203,6 +203,28 @@ return [
         'developer_id'  => env('PAYA_DEVELOPER_ID'),
     ],
 
+    // TerminalHub: provisions in-person terminals for a client's merchant (POST /v1/provisioning),
+    // from the admin panel's Manage Terminals page. The domain differs per environment.
+    'terminalhub' => [
+        'base_url'      => rtrim((string) env('TERMINALHUB_BASE_URL', 'https://terminalhub.myreporthub.dev'), '/'),
+        // OAuth client credentials. Token URL defaults to {base_url}/oauth/token.
+        'token_url'     => env('TERMINALHUB_TOKEN_URL'),
+        'client_id'     => env('TERMINALHUB_CLIENT_ID'),
+        'client_secret' => env('TERMINALHUB_CLIENT_SECRET'),
+        // TerminalHub stops a provisioning call itself at 75s, so wait longer than that.
+        'timeout'       => (int) env('TERMINALHUB_TIMEOUT', 90),
+
+        // Card-present API (/v1/cp, developer guide v2026.12.10.1). SimpHub signs every call
+        // with its own ECDSA P-256 key. The private key is a secret: PEM with real or "\n"
+        // line breaks, or the PEM base64-encoded. Sandbox key id: shk_sandbox_itl.
+        'signing_key_id'      => env('TERMINALHUB_SIGNING_KEY_ID'),
+        'signing_private_key' => env('TERMINALHUB_SIGNING_PRIVATE_KEY'),
+        // TerminalHub's public keys, as JSON {"kid": "PEM"}. Empty on the sandbox URL means
+        // TerminalHub's published sandbox key (thk_sandbox_2026_12); production must set it.
+        'public_keys'         => env('TERMINALHUB_PUBLIC_KEYS'),
+        'cp_timeout'          => (int) env('TERMINALHUB_CP_TIMEOUT', 30),
+    ],
+
     'payment' => [
         'host_url' => rtrim(env('PAYMENT_HOST_URL', env('APP_URL', 'http://localhost')), '/'),
     ],

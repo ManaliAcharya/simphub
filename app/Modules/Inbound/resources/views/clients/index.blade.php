@@ -575,7 +575,13 @@
                                     </button>
                                 </td>
                                 <td style="text-align:right;">
-                                    @if ($client->account && auth()->user()?->canViewAsClient($client))
+                                    @if ($client->account && auth()->user()?->canViewAsClient($client) && (! $client->account->is_active || $client->account->is_suspended))
+                                        <button type="button" class="action-btn" disabled aria-disabled="true"
+                                            style="opacity:.5;cursor:not-allowed;"
+                                            title="{{ $client->account->is_suspended ? 'Suspended clients can\'t be viewed as client.' : 'Activate this client first to view it as client.' }}">
+                                            View as client →
+                                        </button>
+                                    @elseif ($client->account && auth()->user()?->canViewAsClient($client))
                                         <form action="{{ route('admin.impersonate.start', $client->account->id) }}" method="POST" style="display:inline;">
                                             @csrf
                                             <button type="submit" class="action-btn"
@@ -587,6 +593,9 @@
 
                                     @if ($isBoarding)
                                         <a href="{{ route('inbound.clients.boarding.api-docs', $client->client_id) }}" class="action-btn">API Docs →</a>
+                                    @else
+                                        <a href="{{ route('inbound.clients.terminals', $client->id) }}" class="action-btn"
+                                            title="Provision this client's in-person terminals in TerminalHub">Manage Terminals →</a>
                                     @endif
                                 </td>
                             </tr>
@@ -602,6 +611,11 @@
         <div id="toast" class="toast-success">
             <span class="toast-icon">✓</span>
             <span>{{ session('success') }}</span>
+        </div>
+    @elseif (session('error'))
+        <div id="toast" class="toast-success" role="alert" style="background:#b91c1c;">
+            <span class="toast-icon" aria-hidden="true">!</span>
+            <span>{{ session('error') }}</span>
         </div>
     @endif
 
