@@ -46,7 +46,7 @@ class OpenApiController extends Controller
             'info'    => [
                 'title'       => 'SimpHub Public API',
                 'version'     => '1.0.0',
-                'description' => "Read-only API for approved partners. Get a token from /oauth/token, then sign every call (SIMPHUB-PARTNER-V1) and check SimpHub's signature on every answer (SIMPHUB-RESPONSE-V1). Money is always integer cents.",
+                'description' => "Read-only API for approved partners. Get a token from /oauth/token, then sign every call (SIMPHUB-PARTNER-V1) and check SimpHub's signature on every answer (SIMPHUB-RESPONSE-V1). Money is always integer cents. The PATH you sign is the full path of the URL, including /api (for example /api/v1/clients), not the path relative to the server below.",
                 'x-simphub-signing-keys' => $publicKey ? [['kid' => $config->keyId(), 'alg' => 'ES256 (ECDSA P-256, SHA-256, base64 DER)', 'public_key_pem' => $publicKey]] : [],
             ],
             'servers'    => [['url' => rtrim((string) config('app.url'), '/').'/api']],

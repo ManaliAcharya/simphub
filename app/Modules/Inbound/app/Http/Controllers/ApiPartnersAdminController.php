@@ -301,7 +301,7 @@ class ApiPartnersAdminController extends Controller
             'public_key' => $this->config->publicKey(),
             'problems'   => $this->config->problems(),
             'token_url'  => url('/api/oauth/token'),
-            'base_url'   => url('/api'),
+            'base_url'   => rtrim(url('/'), '/'),
         ];
     }
 
