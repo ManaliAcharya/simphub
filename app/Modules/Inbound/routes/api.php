@@ -10,7 +10,12 @@ use Modules\Inbound\Http\Controllers\MindbodyWebhookController;
 use Modules\Inbound\Http\Controllers\SubscriptionController;
 use Modules\Inbound\Http\Controllers\TerminalHubCallbackController;
 use Modules\Inbound\Http\Controllers\WebhookController;
+use Modules\Inbound\Http\Controllers\PartnerApi\ClientsController as PartnerClientsController;
+use Modules\Inbound\Http\Controllers\PartnerApi\OpenApiController as PartnerOpenApiController;
+use Modules\Inbound\Http\Controllers\PartnerApi\TokenController as PartnerTokenController;
 use Modules\Inbound\Http\Middleware\CrmApiAuth;
+use Modules\Inbound\Http\Middleware\PartnerApiAuth;
+use Modules\Inbound\Services\PartnerApi\PartnerApiScopes;
 use Modules\Inbound\Http\Middleware\SubscriptionApiAuth;
 
 Route::prefix('v1/inbound')->name('inbound.')->group(function () {
@@ -51,3 +56,20 @@ Route::prefix('v1/terminalhub')
         Route::post('/webhook', [TerminalHubCallbackController::class, 'webhook'])->name('webhook');
         Route::post('/price', [TerminalHubCallbackController::class, 'price'])->name('price');
     });
+
+// SimpHub Public API for third-party partners. /oauth/token takes client credentials; every
+// other call is signed by the partner and every answer is signed by SimpHub (PartnerApiAuth).
+Route::post('/oauth/token', [PartnerTokenController::class, 'issue'])
+    ->middleware('throttle:120,1')
+    ->name('partner.token');
+Route::get('/v1/openapi.json', PartnerOpenApiController::class)
+    ->middleware('throttle:60,1')
+    ->name('partner.openapi');
+Route::prefix('v1')->name('partner.')->middleware('throttle:600,1')->group(function () {
+    Route::get('/clients', [PartnerClientsController::class, 'index'])
+        ->middleware(PartnerApiAuth::class.':'.PartnerApiScopes::CLIENTS_READ)
+        ->name('clients.index');
+    Route::get('/clients/{client_id}/transactions', [PartnerClientsController::class, 'transactions'])
+        ->middleware(PartnerApiAuth::class.':'.PartnerApiScopes::TRANSACTIONS_READ)
+        ->name('clients.transactions');
+});

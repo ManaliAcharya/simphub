@@ -4,6 +4,7 @@ use Illuminate\Support\Facades\Route;
 use Modules\Boarding\Http\Controllers\Admin\ClientController as BoardingAdminClientController;
 use Modules\Boarding\Http\Controllers\Portal\ClientPortalController as BoardingClientPortalController;
 use Modules\Inbound\Http\Controllers\AdvancedMdIntegrationController;
+use Modules\Inbound\Http\Controllers\ApiPartnersAdminController;
 use Modules\Inbound\Http\Controllers\CardPaymentsAdminController;
 use Modules\Inbound\Http\Controllers\TerminalPayController;
 use Modules\Inbound\Http\Controllers\ClientConfigController;
@@ -25,6 +26,23 @@ Route::middleware('web')->group(function (): void {
         Route::get('/pms-features', [PmsFeatureSettingsController::class, 'show'])->name('pms-features');
         Route::post('/pms-features', [PmsFeatureSettingsController::class, 'update'])->name('pms-features.update');
     });
+
+    // ── API Partners: who may call the SimpHub Public API (super-admins only) ──
+    Route::prefix('inbound/api-partners')->name('inbound.api-partners.')
+        ->middleware(['auth', 'no-cache', 'admin.only', 'throttle:60,1'])
+        ->group(function (): void {
+            Route::get('/', [ApiPartnersAdminController::class, 'index'])->name('index');
+            Route::post('/', [ApiPartnersAdminController::class, 'store'])->name('store');
+            Route::get('/{partner}', [ApiPartnersAdminController::class, 'show'])->name('show');
+            Route::put('/{partner}', [ApiPartnersAdminController::class, 'update'])->name('update');
+            Route::post('/{partner}/status', [ApiPartnersAdminController::class, 'status'])->name('status');
+            Route::post('/{partner}/secrets', [ApiPartnersAdminController::class, 'rotateSecret'])->name('secrets.rotate');
+            Route::post('/{partner}/secrets/{secret}/revoke', [ApiPartnersAdminController::class, 'revokeSecret'])->name('secrets.revoke');
+            Route::post('/{partner}/keys', [ApiPartnersAdminController::class, 'addKey'])->name('keys.add');
+            Route::post('/{partner}/keys/sandbox', [ApiPartnersAdminController::class, 'generateKey'])->name('keys.sandbox');
+            Route::post('/{partner}/keys/{key}/revoke', [ApiPartnersAdminController::class, 'revokeKey'])->name('keys.revoke');
+            Route::post('/{partner}/clients/{client_id}/timezone', [ApiPartnersAdminController::class, 'clientTimezone'])->name('clients.timezone');
+        });
 
     // ── Public / admin routes (no merchant login required) ────────────────
     Route::get('/setup/{provider}/{token}', [PmsIntegrationController::class, 'showByToken'])
