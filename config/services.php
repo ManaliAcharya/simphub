@@ -225,6 +225,21 @@ return [
         'cp_timeout'          => (int) env('TERMINALHUB_CP_TIMEOUT', 30),
     ],
 
+    // SimpHub Public API for third-party partners (/api/oauth/token, /api/v1/clients...).
+    // SimpHub signs every answer with its own ECDSA P-256 key. The private key is a secret:
+    // PEM with real or "\n" line breaks, or the PEM base64-encoded. Key id: "smk_" + 1-60 chars.
+    'partner_api' => [
+        'signing_key_id'      => env('PARTNER_API_SIGNING_KEY_ID'),
+        'signing_private_key' => env('PARTNER_API_SIGNING_PRIVATE_KEY'),
+        // Plain http is refused (not redirected) unless this is false (local development only).
+        'require_https'       => (bool) env('PARTNER_API_REQUIRE_HTTPS', true),
+        // Periods are read in the client's time zone; this one when the client has none.
+        'default_timezone'    => env('PARTNER_API_DEFAULT_TIMEZONE', 'America/New_York'),
+        'token_ttl'           => (int) env('PARTNER_API_TOKEN_TTL', 3600),
+        // Calls a minute per partner, before 429 rate_limited.
+        'rate_per_minute'     => (int) env('PARTNER_API_RATE_PER_MINUTE', 60),
+    ],
+
     'payment' => [
         'host_url' => rtrim(env('PAYMENT_HOST_URL', env('APP_URL', 'http://localhost')), '/'),
     ],
