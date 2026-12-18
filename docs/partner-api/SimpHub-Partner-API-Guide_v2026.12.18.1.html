@@ -104,7 +104,7 @@ footer{color:var(--muted);font-size:12.5px;text-align:center;padding:10px 0 30px
   <table>
     <thead><tr><th>Item</th><th>Example</th><th>Secret?</th></tr></thead>
     <tbody>
-      <tr><td>Base URL</td><td><code>https://{simphub-host}</code></td><td>No</td></tr>
+      <tr><td>Base URL (<code>base_url</code>)</td><td><code>https://{simphub-host}</code>, with no <code>/api</code> at the end: add the paths in section 4 to it</td><td>No</td></tr>
       <tr><td>Client id</td><td><code>spc_</code> + 24 hex characters</td><td>No</td></tr>
       <tr><td>Client secret</td><td><code>sps_</code> + 48 characters</td><td><b>Yes.</b> Shown to SimpHub once; SimpHub keeps only a hash.</td></tr>
       <tr><td>Scopes</td><td><code>clients:read transactions:read</code></td><td>No</td></tr>
@@ -260,7 +260,7 @@ def simphub(method, path, query=None):
     return res.status_code, res.json()</pre>
     </div>
   </details>
-  <p class="small">Test vectors: <code>SimpHub-Partner-API-Test-Vectors_v2026.12.18.1.txt</code> shows the exact text for a request and an answer. ECDSA signatures are random, so yours will differ; your text must match byte for byte, and the vector signatures must verify with the vector public keys.</p>
+  <p class="small">Test vectors: <code>SimpHub-Partner-API-Test-Vectors_v2026.12.18.1.txt</code> shows the exact text for a request and an answer. ECDSA signatures are random, so yours will differ; your text must match byte for byte, and the vector signatures must verify with the vector public keys. <code>try-partner-api.php</code> (PHP 8 with curl) makes a real signed call with your credentials file and checks the answer: <code>php try-partner-api.php credentials.json /api/v1/clients</code>.</p>
 </section>
 
 <section id="call" aria-labelledby="h-call">
@@ -309,12 +309,12 @@ def simphub(method, path, query=None):
  "summary":{"count":2,"payments_cents":150000,"refunds_cents":25000,"fees_cents":5250,
             "net_cents":119750,"currency":"USD"},
  "items":[
-  {"transaction_id":"8812","gateway_txn_id":"txn_EXAMPLE_2","type":"refund","status":"REFUNDED",
+  {"transaction_id":"683c424a-9276-427b-ae78-7dd68110dd27","gateway_txn_id":"txn_EXAMPLE_2","type":"refund","status":"REFUNDED",
    "method":"card","channel":"terminal","gateway":"terminalhub","amount_cents":25000,"fee_cents":0,
    "currency":"USD","card_brand":"visa","card_last4":"1111","invoice_number":"INV-1042",
-   "external_invoice_id":"ext-5521","parent_transaction_id":"8790","ach":null,
+   "external_invoice_id":"ext-5521","parent_transaction_id":"051690ce-fc4f-46b9-95ce-9fb89555d0b9","ach":null,
    "created_at":"2026-11-20T15:04:11-05:00","settled_at":null},
-  {"transaction_id":"8790","gateway_txn_id":"txn_EXAMPLE_1","type":"payment","status":"CAPTURED",
+  {"transaction_id":"051690ce-fc4f-46b9-95ce-9fb89555d0b9","gateway_txn_id":"txn_EXAMPLE_1","type":"payment","status":"CAPTURED",
    "method":"card","channel":"terminal","gateway":"terminalhub","amount_cents":150000,"fee_cents":5250,
    "currency":"USD","card_brand":"visa","card_last4":"1111","invoice_number":"INV-1042",
    "external_invoice_id":"ext-5521","parent_transaction_id":null,"ach":null,
@@ -328,7 +328,7 @@ def simphub(method, path, query=None):
           <thead><tr><th>Field</th><th>Meaning</th></tr></thead>
           <tbody>
             <tr><td><code>summary</code></td><td>Totals for the <b>whole period and filters</b>, not just this page. <code>payments_cents</code> and <code>fees_cents</code> count captured payments; <code>refunds_cents</code> counts completed refunds; <code>net_cents</code> = payments &minus; refunds &minus; fees. <code>currency</code> is <code>null</code> if the period mixes currencies.</td></tr>
-            <tr><td><code>transaction_id</code></td><td>SimpHub's id for the row (a string). Stable; use it to de-duplicate.</td></tr>
+            <tr><td><code>transaction_id</code></td><td>SimpHub's id for the row (a UUID string). Stable; use it to de-duplicate.</td></tr>
             <tr><td><code>gateway_txn_id</code></td><td>The payment processor's reference, when there is one.</td></tr>
             <tr><td><code>type</code></td><td><code>payment</code> or <code>refund</code>. A refund's <code>parent_transaction_id</code> names the payment it refunds.</td></tr>
             <tr><td><code>status</code></td><td>Upper case, for example <code>CAPTURED</code>, <code>REFUNDED</code>, <code>FAILED</code>, <code>VOIDED</code>, <code>RETURNED</code> (an ACH payment the bank sent back). Treat unknown values as "not a completed payment".</td></tr>
