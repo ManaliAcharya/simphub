@@ -1,0 +1,53 @@
+# SimpHub Partner API signing test vectors
+Made with the SimpHub server's own signing code. Fresh keys per run. All ids, keys and values are examples.
+ECDSA P-256, SHA-256, signature = base64 of the DER signature. ECDSA signatures are random, so yours will
+differ from the ones below: check that yours VERIFIES with the matching public key and that your TEXT is
+byte-for-byte the same.
+
+Public keys (SPKI PEM):
+Partner pk_vector (the partner signs requests with its private half):
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEN8C7xNR+FIs0Jtl0CqgQox28pypX
+ne/UZuEvZmqvF1SJvK3JrQ+lhJRHXKyFIU+vIL+QI+lsdIi04vbFIDc+Kw==
+-----END PUBLIC KEY-----
+SimpHub smk_vector (SimpHub signs answers with its private half):
+-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEplv/IMqIZ4+A1cG0mZX/8l5SRqNM
+X7E3GhBSN19k3mM1JdQzPrFpY6USJa9KZmvCJK6axFwFcBYSzFPWg4cjWA==
+-----END PUBLIC KEY-----
+
+canonical query of "pageSize=50&month=2026-11&channel=terminal": channel=terminal&month=2026-11&pageSize=50
+canonical query of "q=a b&x=" (space encoded as %20, empty value kept): q=a%20b&x=
+SHA-256 hex of the empty body: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+SHA-256 hex of the example answer body below: f8c40900de60b1208d96fb6dc0bb727934eabaafcf9a69ac4843ab62d08db2d2
+
+## 1. Your request (X-SH-Signature)
+kid: pk_vector
+request: GET /api/v1/clients/9d3c1a52-6f0e-4b8a-9c71-2e5d4f6a8b10/transactions?pageSize=50&month=2026-11&channel=terminal
+text (lines joined with a single LF, no trailing LF):
+  | SIMPHUB-PARTNER-V1
+  | GET
+  | /api/v1/clients/9d3c1a52-6f0e-4b8a-9c71-2e5d4f6a8b10/transactions
+  | channel=terminal&month=2026-11&pageSize=50
+  | spc_0123456789abcdef01234567
+  | 1796310000
+  | c71e0b4d9a2f6e8c3b5d7f9a1c3e5b7d
+  | 
+  | e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+signature (base64 DER; yours will differ, any valid one verifies): MEQCIGktulnXq6/1f5twf9qAWCel9x4qoYsA0p21iJTrkeuKAiAGZZHox+G7Tuptyz7RUOwe7j/ydBChMGFg/yARt/nVVw==
+
+## 2. SimpHub's answer (X-SH-Signature of the answer)
+kid: smk_vector
+answer status 404, X-SH-Timestamp 1796310001, raw body:
+  {"error":{"code":"client_not_found","message":"No client with this id is available to this client id.","details":{}},"requestId":"req_01KCQ0EXAMPLE00000000000000"}
+text (lines joined with a single LF, no trailing LF):
+  | SIMPHUB-RESPONSE-V1
+  | 404
+  | GET
+  | /api/v1/clients/9d3c1a52-6f0e-4b8a-9c71-2e5d4f6a8b10/transactions
+  | c71e0b4d9a2f6e8c3b5d7f9a1c3e5b7d
+  | spc_0123456789abcdef01234567
+  | 1796310001
+  | f8c40900de60b1208d96fb6dc0bb727934eabaafcf9a69ac4843ab62d08db2d2
+signature (base64 DER; yours will differ, any valid one verifies): MEUCID7r0HFShpPNIyVw1mqU/vSoExqZrxipd9eeyhGnO+m2AiEAjqVBPz1cWerFPVY+cjCC6U2tXpb76UFi9jsm0HPFbHY=
+
