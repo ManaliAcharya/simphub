@@ -1,4 +1,4 @@
-<x-payment::layouts.master :title="!empty($clientName) ? $clientName . ' - Secure Payment' : null">
+<x-payment::layouts.master :title="!empty($clientName) ? $clientName . ' - Secure Payment' : null" :accent="$brandColor ?? null">
     @if(!empty($logoUrl))
     <div style="background:#ffffff;border-bottom:1px solid #e5e7eb;padding:14px 24px;text-align:center;">
         <img src="{{ $logoUrl }}" alt="Company Logo"
@@ -278,6 +278,19 @@
     <script>
         const sessionToken = window.paymentSessionToken;
         const visitId = window.checkoutVisitId;
+        // Merchant brand color (Email Settings), resolved by the layout.
+        const accentColor = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#ef8354';
+
+        // Status text with dots that appear one at a time, so the payer can see the payment
+        // is still processing. Any later textContent update replaces the dots.
+        function setBusyStatus(text) {
+            els.submitStatus.textContent = text;
+            const dots = document.createElement('span');
+            dots.className = 'busy-dots';
+            dots.setAttribute('aria-hidden', 'true');
+            dots.innerHTML = '<span>.</span><span>.</span><span>.</span>';
+            els.submitStatus.appendChild(dots);
+        }
         const state = {
             details: null,
             token: '',
@@ -952,7 +965,7 @@
 
                 if (available) {
                     tile.addEventListener('click', () => selectOption(option, tile));
-                    tile.addEventListener('mouseenter', () => { if (!tile.classList.contains('pay-tile-selected')) { tile.style.borderColor = 'rgba(239,131,84,0.5)'; tile.style.transform = 'translateY(-1px)'; } });
+                    tile.addEventListener('mouseenter', () => { if (!tile.classList.contains('pay-tile-selected')) { tile.style.borderColor = 'rgba(var(--accent-rgb),0.5)'; tile.style.transform = 'translateY(-1px)'; } });
                     tile.addEventListener('mouseleave', () => { if (!tile.classList.contains('pay-tile-selected')) { tile.style.borderColor = '#e5e7eb'; tile.style.transform = ''; } });
                 }
 
@@ -974,7 +987,7 @@
                     `<div><p class="pay-tile-amount" style="margin:0;font-size:17px;font-weight:600;color:#10213a;">${fmt(baseCents)}</p></div>`,
                 ].join('');
                 cashTile.addEventListener('click', () => selectCashOption(cashTile));
-                cashTile.addEventListener('mouseenter', () => { if (!cashTile.classList.contains('pay-tile-selected')) { cashTile.style.borderColor = 'rgba(239,131,84,0.5)'; cashTile.style.transform = 'translateY(-1px)'; } });
+                cashTile.addEventListener('mouseenter', () => { if (!cashTile.classList.contains('pay-tile-selected')) { cashTile.style.borderColor = 'rgba(var(--accent-rgb),0.5)'; cashTile.style.transform = 'translateY(-1px)'; } });
                 cashTile.addEventListener('mouseleave', () => { if (!cashTile.classList.contains('pay-tile-selected')) { cashTile.style.borderColor = '#e5e7eb'; cashTile.style.transform = ''; } });
                 els.gatewayOptions.appendChild(cashTile);
             }
@@ -1007,9 +1020,9 @@
                 t.style.transform = '';
             });
             tile.classList.add('pay-tile-selected');
-            tile.style.borderColor = 'rgba(239,131,84,0.8)';
-            tile.style.boxShadow  = '0 0 0 3px rgba(239,131,84,0.18)';
-            tile.style.background = 'rgba(255,245,239,0.96)';
+            tile.style.borderColor = 'rgba(var(--accent-rgb),0.8)';
+            tile.style.boxShadow  = '0 0 0 3px rgba(var(--accent-rgb),0.18)';
+            tile.style.background = 'var(--accent-tint)';
 
             // Hide gateway card panel, show cash details
             els.cardPanel.classList.add('hidden');
@@ -1068,9 +1081,9 @@
             });
             if (tile) {
                 tile.classList.add('pay-tile-selected');
-                tile.style.borderColor = 'rgba(239,131,84,0.8)';
-                tile.style.boxShadow  = '0 0 0 3px rgba(239,131,84,0.18)';
-                tile.style.background = 'rgba(255,245,239,0.96)';
+                tile.style.borderColor = 'rgba(var(--accent-rgb),0.8)';
+                tile.style.boxShadow  = '0 0 0 3px rgba(var(--accent-rgb),0.18)';
+                tile.style.background = 'var(--accent-tint)';
             }
 
             state.cashSelected = false;
@@ -1095,11 +1108,17 @@
             disclosureEl.style.display = text ? 'block' : 'none';
         }
 
-        function loadScript(src) {
+        function loadScriptOnce(src) {
             return new Promise((resolve, reject) => {
                 const existing = document.querySelector(`script[data-payment-script="${src}"]`);
-                if (existing) {
+                if (existing && existing.dataset.loaded === '1') {
                     resolve();
+                    return;
+                }
+                if (existing) {
+                    // Still loading (the payer switched options quickly): wait for it.
+                    existing.addEventListener('load', () => resolve(), { once: true });
+                    existing.addEventListener('error', (error) => reject(error), { once: true });
                     return;
                 }
 
@@ -1107,10 +1126,30 @@
                 script.src = src;
                 script.async = true;
                 script.dataset.paymentScript = src;
-                script.onload = resolve;
-                script.onerror = reject;
+                script.onload = () => {
+                    script.dataset.loaded = '1';
+                    resolve();
+                };
+                script.onerror = (error) => {
+                    // Drop the failed tag so a retry really fetches the script again.
+                    script.remove();
+                    reject(error);
+                };
                 document.head.appendChild(script);
             });
+        }
+
+        // A phone on a slow or switching connection sometimes fails the first fetch of the
+        // gateway's card script and gets it a moment later (Casari #1012, 2026-12-18: an
+        // iPhone failed, then loaded fine 30s later). Retry once before reporting the form
+        // as unavailable, so only a real failure reaches the merchant's history.
+        async function loadScript(src) {
+            try {
+                await loadScriptOnce(src);
+            } catch (error) {
+                await new Promise((resolve) => setTimeout(resolve, 1500));
+                await loadScriptOnce(src);
+            }
         }
 
         function describeMode(option) {
@@ -1160,11 +1199,18 @@
                     track('card_tokenized', { gateway });
                     submitPayment();
                     return;
-                case 'validation':
+                case 'validation': {
+                    // FluidPay lists the fields it flagged, e.g. ['cc', 'exp', 'cvv'].
+                    const invalid = Array.isArray(resp.invalid) ? resp.invalid.map(String) : [];
+                    const labels = { cc: 'card number', exp: 'expiration date', cvv: 'security code' };
+                    const named = invalid.map((key) => labels[key] || key);
                     els.submitButton.disabled = false;
-                    els.submitStatus.textContent = 'Please complete the highlighted gateway fields before continuing.';
-                    track('card_tokenize_failed', { gateway, status: 'validation', message: els.submitStatus.textContent });
+                    els.submitStatus.textContent = named.length
+                        ? `Please check the ${named.join(', ')} and try again.`
+                        : 'Please complete the highlighted gateway fields before continuing.';
+                    track('card_tokenize_failed', { gateway, status: 'validation', message: els.submitStatus.textContent, invalid_fields: invalid.join(',') });
                     return;
+                }
                 default:
                     els.submitButton.disabled = false;
                     els.submitStatus.textContent = resp.msg || 'The gateway could not tokenize this card.';
@@ -1225,7 +1271,7 @@
                             'font-size': '16px',
                         },
                         'input:focus': {
-                            border: '1px solid #ef8354',
+                            border: `1px solid ${accentColor}`,
                             outline: 'none',
                         },
                     },
@@ -1310,9 +1356,9 @@
         async function submitPayment() {
             els.submitButton.disabled = true;
             const isDirect = state.selectedOption.hosted_fields.metadata.mode === 'direct';
-            els.submitStatus.textContent = isDirect
-                ? `Submitting ${state.selectedOption.gateway.toUpperCase()} sandbox payment...`
-                : 'Submitting payment...';
+            setBusyStatus(isDirect
+                ? `Submitting ${state.selectedOption.gateway.toUpperCase()} sandbox payment`
+                : 'Submitting payment');
 
             let response;
             let payload = {};
@@ -1475,7 +1521,7 @@
                     return;
                 }
                 els.submitButton.disabled = true;
-                els.submitStatus.textContent = 'Securing bank details…';
+                setBusyStatus('Securing bank details');
                 try {
                     const tokenRes = await fetch(`/api/v1/payment/sessions/${sessionToken}/tokenize`, {
                         method: 'POST',
@@ -1522,7 +1568,7 @@
                     return;
                 }
                 els.submitButton.disabled = true;
-                els.submitStatus.textContent = 'Securing card details with FluidPay...';
+                setBusyStatus('Securing card details');
                 state.fluidpayTokenizer.submit();
                 return;
             }

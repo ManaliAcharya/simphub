@@ -416,12 +416,19 @@
             <h1>Clients</h1>
             <div class="sub">Manage all connected PMS clients and their configurations</div>
         </div>
-        <a href="{{ route('inbound.clients.create') }}" class="btn-primary">
-            <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
-            </svg>
-            New Client
-        </a>
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            @if (auth()->user() && ! auth()->user()->isAgent() && auth()->user()->is_super_admin)
+                <a href="{{ route('inbound.api-partners.index') }}" class="btn-primary" style="background:transparent; border:1.5px solid rgba(255,255,255,.45);">
+                    API Partners
+                </a>
+            @endif
+            <a href="{{ route('inbound.clients.create') }}" class="btn-primary">
+                <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+                </svg>
+                New Client
+            </a>
+        </div>
     </div>
 
     <div class="page-body">
