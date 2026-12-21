@@ -1,4 +1,4 @@
-<x-payment::layouts.master :title="!empty($clientName) ? $clientName . ' - Secure Payment' : null">
+<x-payment::layouts.master :title="!empty($clientName) ? $clientName . ' - Secure Payment' : null" :accent="$brandColor ?? null">
     @if(!empty($logoUrl))
     <div style="background:#ffffff;border-bottom:1px solid #e5e7eb;padding:14px 24px;text-align:center;">
         <img src="{{ $logoUrl }}" alt="Company Logo"
@@ -157,7 +157,7 @@
             {{-- Submit button — always visible below card/cash panels --}}
             <div class="actions" style="margin-top:16px;">
                 <button id="submit-button" class="primary-button" type="button" disabled>Submit payment</button>
-                <span id="submit-status" class="muted"></span>
+                <span id="submit-status" class="muted" role="status" aria-live="polite"></span>
             </div>
         </section>
         {{-- Cash / check instructions page --}}
@@ -268,6 +268,19 @@
     <script>
         const sessionToken = window.paymentSessionToken;
         const visitId = window.checkoutVisitId;
+        // Merchant brand color (Email Settings), resolved by the layout.
+        const accentColor = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#ef8354';
+
+        // Status text with dots that appear one at a time, so the payer can see the payment
+        // is still processing. Any later textContent update replaces the dots.
+        function setBusyStatus(text) {
+            els.submitStatus.textContent = text;
+            const dots = document.createElement('span');
+            dots.className = 'busy-dots';
+            dots.setAttribute('aria-hidden', 'true');
+            dots.innerHTML = '<span>.</span><span>.</span><span>.</span>';
+            els.submitStatus.appendChild(dots);
+        }
         const state = {
             details: null,
             token: '',
@@ -836,7 +849,7 @@
 
                 if (available) {
                     tile.addEventListener('click', () => selectOption(option, tile));
-                    tile.addEventListener('mouseenter', () => { if (!tile.classList.contains('pay-tile-selected')) { tile.style.borderColor = 'rgba(239,131,84,0.5)'; tile.style.transform = 'translateY(-1px)'; } });
+                    tile.addEventListener('mouseenter', () => { if (!tile.classList.contains('pay-tile-selected')) { tile.style.borderColor = 'rgba(var(--accent-rgb),0.5)'; tile.style.transform = 'translateY(-1px)'; } });
                     tile.addEventListener('mouseleave', () => { if (!tile.classList.contains('pay-tile-selected')) { tile.style.borderColor = '#e5e7eb'; tile.style.transform = ''; } });
                 }
 
@@ -858,7 +871,7 @@
                     `<div><p class="pay-tile-amount" style="margin:0;font-size:17px;font-weight:600;color:#10213a;">${fmt(baseCents)}</p></div>`,
                 ].join('');
                 cashTile.addEventListener('click', () => selectCashOption(cashTile));
-                cashTile.addEventListener('mouseenter', () => { if (!cashTile.classList.contains('pay-tile-selected')) { cashTile.style.borderColor = 'rgba(239,131,84,0.5)'; cashTile.style.transform = 'translateY(-1px)'; } });
+                cashTile.addEventListener('mouseenter', () => { if (!cashTile.classList.contains('pay-tile-selected')) { cashTile.style.borderColor = 'rgba(var(--accent-rgb),0.5)'; cashTile.style.transform = 'translateY(-1px)'; } });
                 cashTile.addEventListener('mouseleave', () => { if (!cashTile.classList.contains('pay-tile-selected')) { cashTile.style.borderColor = '#e5e7eb'; cashTile.style.transform = ''; } });
                 els.gatewayOptions.appendChild(cashTile);
             }
@@ -891,9 +904,9 @@
                 t.style.transform = '';
             });
             tile.classList.add('pay-tile-selected');
-            tile.style.borderColor = 'rgba(239,131,84,0.8)';
-            tile.style.boxShadow  = '0 0 0 3px rgba(239,131,84,0.18)';
-            tile.style.background = 'rgba(255,245,239,0.96)';
+            tile.style.borderColor = 'rgba(var(--accent-rgb),0.8)';
+            tile.style.boxShadow  = '0 0 0 3px rgba(var(--accent-rgb),0.18)';
+            tile.style.background = 'var(--accent-tint)';
 
             // Hide gateway card panel, show cash details
             els.cardPanel.classList.add('hidden');
@@ -952,9 +965,9 @@
             });
             if (tile) {
                 tile.classList.add('pay-tile-selected');
-                tile.style.borderColor = 'rgba(239,131,84,0.8)';
-                tile.style.boxShadow  = '0 0 0 3px rgba(239,131,84,0.18)';
-                tile.style.background = 'rgba(255,245,239,0.96)';
+                tile.style.borderColor = 'rgba(var(--accent-rgb),0.8)';
+                tile.style.boxShadow  = '0 0 0 3px rgba(var(--accent-rgb),0.18)';
+                tile.style.background = 'var(--accent-tint)';
             }
 
             state.cashSelected = false;
@@ -1134,7 +1147,7 @@
                             'font-size': '16px',
                         },
                         'input:focus': {
-                            border: '1px solid #ef8354',
+                            border: `1px solid ${accentColor}`,
                             outline: 'none',
                         },
                     },
@@ -1219,9 +1232,9 @@
         async function submitPayment() {
             els.submitButton.disabled = true;
             const isDirect = state.selectedOption.hosted_fields.metadata.mode === 'direct';
-            els.submitStatus.textContent = isDirect
-                ? `Submitting ${state.selectedOption.gateway.toUpperCase()} sandbox payment...`
-                : 'Submitting payment...';
+            setBusyStatus(isDirect
+                ? `Submitting ${state.selectedOption.gateway.toUpperCase()} sandbox payment`
+                : 'Submitting payment');
 
             let response;
             let payload = {};
@@ -1351,7 +1364,7 @@
                     return;
                 }
                 els.submitButton.disabled = true;
-                els.submitStatus.textContent = 'Securing bank details…';
+                setBusyStatus('Securing bank details');
                 try {
                     const tokenRes = await fetch(`/api/v1/payment/sessions/${sessionToken}/tokenize`, {
                         method: 'POST',
@@ -1391,7 +1404,7 @@
                     return;
                 }
                 els.submitButton.disabled = true;
-                els.submitStatus.textContent = 'Securing card details with FluidPay...';
+                setBusyStatus('Securing card details');
                 state.fluidpayTokenizer.submit();
                 return;
             }
