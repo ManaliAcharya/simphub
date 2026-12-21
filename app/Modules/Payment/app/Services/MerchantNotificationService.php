@@ -30,8 +30,20 @@ class MerchantNotificationService
             return false;
         }
 
+        // A copy of the invoice, so the firm has it without opening their PMS. Never blocks
+        // the notice: merchantCopy() returns null (and logs) when no PDF can be made.
+        $invoice = $transaction->invoice;
+        $pdfs    = app(InvoicePdfService::class);
+        $pdf     = $invoice ? $pdfs->merchantCopy($invoice) : null;
+
         try {
-            Mail::to($email)->send(new MerchantPaymentNotificationMail($transaction, $transaction->invoice, $client));
+            Mail::to($email)->send(new MerchantPaymentNotificationMail(
+                $transaction,
+                $invoice,
+                $client,
+                $pdf,
+                $invoice ? $pdfs->fileName($invoice) : null,
+            ));
         } catch (\Throwable $e) {
             Log::error('MerchantNotificationService: failed to send merchant notification', [
                 'invoice_id'     => $transaction->invoice_id,

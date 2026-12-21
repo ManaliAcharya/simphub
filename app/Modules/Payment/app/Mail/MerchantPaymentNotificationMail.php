@@ -4,6 +4,7 @@ namespace Modules\Payment\Mail;
 
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
+use Illuminate\Mail\Mailables\Attachment;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
@@ -22,6 +23,9 @@ class MerchantPaymentNotificationMail extends Mailable
         public Transaction $transaction,
         public Invoice $invoice,
         public ?Client $client = null,
+        // The merchant's copy of the invoice (InvoicePdfService::merchantCopy), attached when made.
+        public ?string $pdfContent = null,
+        public ?string $pdfFileName = null,
     ) {}
 
     public function envelope(): Envelope
@@ -81,6 +85,19 @@ class MerchantPaymentNotificationMail extends Mailable
                 'coveredInvoices', 'depositAccount', 'isTrust', 'markedPaid', 'isClio', 'clioBillUrl',
             ),
         );
+    }
+
+    public function attachments(): array
+    {
+        if ($this->pdfContent === null || $this->pdfContent === '') {
+            return [];
+        }
+
+        $name = $this->pdfFileName ?: 'Invoice-'.($this->invoice->invoice_number ?? $this->invoice->id).'.pdf';
+
+        return [
+            Attachment::fromData(fn () => $this->pdfContent, $name)->withMime('application/pdf'),
+        ];
     }
 
     /** The bill in Clio's own UI, for the firm to record the payment. Null for other PMSs. */
