@@ -7,6 +7,7 @@ use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Modules\Billing\Models\Invoice;
 use Modules\Inbound\Models\Client;
 use Modules\Inbound\Models\ClioConnection;
@@ -44,6 +45,9 @@ class InvoicePdfService
      */
     public function generate(Invoice $invoice, string $paymentUrl): ?string
     {
+        // Fresh per PDF: a long-running queue worker must not reuse an old company profile.
+        $this->qbCompanyInfo = [];
+
         try {
             $client = $invoice->pms_client_id
                 ? Client::query()->where('pms_client_id', $invoice->pms_client_id)->first()
@@ -70,7 +74,7 @@ class InvoicePdfService
                 'primaryColor'     => $emailConfig?->primary_color,
                 'merchantName'     => $client?->client_name,
                 'merchantAddress'  => $this->resolveMerchantAddress($invoice, $client),
-                'merchantContact'  => $this->resolveMerchantContact($client, $emailConfig),
+                'merchantContact'  => $this->resolveMerchantContact($invoice, $client, $emailConfig),
                 'customerName'     => $this->resolveCustomerName($invoice),
                 'customerEmail'    => $this->resolveCustomerEmail($invoice),
                 'customerAddress'  => $this->resolveBillingAddress($invoice),
@@ -170,7 +174,11 @@ class InvoicePdfService
                 $amount           = (float) ($line['Amount'] ?? 0);
                 $qty              = Arr::get($line, 'SalesItemLineDetail.Qty');
                 $rate             = Arr::get($line, 'SalesItemLineDetail.UnitPrice');
+                // ItemRef.name is the full "Category:Item" path for an item inside a category;
+                // QuickBooks shows only the item, so keep the part after the last colon
+                // (QuickBooks doesn't allow colons in item names themselves).
                 $productOrService = (string) (Arr::get($line, 'SalesItemLineDetail.ItemRef.name') ?? '');
+                $productOrService = trim((string) Str::afterLast($productOrService, ':'));
                 $description      = (string) ($line['Description'] ?? '');
 
                 if ($productOrService === '' && $description === '') {
@@ -649,6 +657,26 @@ class InvoicePdfService
 
     private function fetchQbCompanyAddress(Client $client): array
     {
+        return $this->qboAddressLines(Arr::get($this->fetchQbCompanyInfo($client), 'CompanyInfo.CompanyAddr'));
+    }
+
+    /** The merchant's phone as registered in QuickBooks (CompanyInfo.PrimaryPhone), or ''. */
+    private function fetchQbCompanyPhone(Client $client): string
+    {
+        return trim((string) Arr::get($this->fetchQbCompanyInfo($client), 'CompanyInfo.PrimaryPhone.FreeFormNumber', ''));
+    }
+
+    /** @var array<string, array> CompanyInfo per client for this PDF (address and phone share one fetch). */
+    private array $qbCompanyInfo = [];
+
+    private function fetchQbCompanyInfo(Client $client): array
+    {
+        $key = (string) $client->pms_client_id;
+
+        if (array_key_exists($key, $this->qbCompanyInfo)) {
+            return $this->qbCompanyInfo[$key];
+        }
+
         try {
             $connection = QuickBooksConnection::query()
                 ->where('provider', 'quickbooks')
@@ -656,20 +684,19 @@ class InvoicePdfService
                 ->first();
 
             if (! $connection) {
-                return [];
+                return $this->qbCompanyInfo[$key] = [];
             }
 
             $connection = $this->qbOAuth->ensureValidAccessToken($connection);
-            $info       = $this->qbApi->fetchCompanyInfo($connection);
 
-            return $this->qboAddressLines(Arr::get($info, 'CompanyInfo.CompanyAddr'));
+            return $this->qbCompanyInfo[$key] = $this->qbApi->fetchCompanyInfo($connection);
         } catch (Throwable $e) {
-            Log::warning('QuickBooks company address fetch for PDF failed.', [
+            Log::warning('QuickBooks company info fetch for PDF failed.', [
                 'pms_client_id' => $client->pms_client_id,
                 'error'         => $e->getMessage(),
             ]);
 
-            return [];
+            return $this->qbCompanyInfo[$key] = [];
         }
     }
 
@@ -705,6 +732,15 @@ class InvoicePdfService
     private function resolveShippingAddress(Invoice $invoice): array
     {
         $raw = $invoice->raw_payload ?? [];
+
+        // No ship-to on the invoice itself (shipping is off in QuickBooks, or the merchant
+        // left it empty): show no Ship To column, even if the customer has one on file.
+        $invoiceShip = Arr::get($raw, 'invoice.Invoice.ShipAddr');
+        $hasInvoiceShip = is_array($invoiceShip) && collect(['Line1', 'Line2', 'City', 'CountrySubDivisionCode', 'PostalCode', 'Country'])
+            ->contains(fn ($field) => trim((string) ($invoiceShip[$field] ?? '')) !== '');
+        if (! $hasInvoiceShip) {
+            return [];
+        }
 
         return $this->qboAddressLines(
             $this->mergeQboAddress(
@@ -778,7 +814,11 @@ class InvoicePdfService
         return is_string($memo) && trim($memo) !== '' ? trim($memo) : null;
     }
 
-    private function resolveMerchantContact(?Client $client, ?EmailConfiguration $emailConfig): ?string
+    /**
+     * Email from Email Settings; phone from the merchant's QuickBooks company profile
+     * for QuickBooks invoices, else the phone typed into the Cash/Check discount details.
+     */
+    private function resolveMerchantContact(Invoice $invoice, ?Client $client, ?EmailConfiguration $emailConfig): ?string
     {
         $details = $client?->cash_discount_details;
 
@@ -786,7 +826,13 @@ class InvoicePdfService
             $emailConfig?->reply_to_email
             ?? (is_array($details) ? ($details['email'] ?? '') : '')
         ));
-        $phone = trim((string) (is_array($details) ? ($details['phone'] ?? '') : ''));
+
+        $phone = $client && strtolower((string) $invoice->pms_source) === 'quickbooks'
+            ? $this->fetchQbCompanyPhone($client)
+            : '';
+        if ($phone === '') {
+            $phone = trim((string) (is_array($details) ? ($details['phone'] ?? '') : ''));
+        }
 
         $parts = array_filter([$email, $phone]);
 
