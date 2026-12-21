@@ -1095,11 +1095,17 @@
             disclosureEl.style.display = text ? 'block' : 'none';
         }
 
-        function loadScript(src) {
+        function loadScriptOnce(src) {
             return new Promise((resolve, reject) => {
                 const existing = document.querySelector(`script[data-payment-script="${src}"]`);
-                if (existing) {
+                if (existing && existing.dataset.loaded === '1') {
                     resolve();
+                    return;
+                }
+                if (existing) {
+                    // Still loading (the payer switched options quickly): wait for it.
+                    existing.addEventListener('load', () => resolve(), { once: true });
+                    existing.addEventListener('error', (error) => reject(error), { once: true });
                     return;
                 }
 
@@ -1107,10 +1113,30 @@
                 script.src = src;
                 script.async = true;
                 script.dataset.paymentScript = src;
-                script.onload = resolve;
-                script.onerror = reject;
+                script.onload = () => {
+                    script.dataset.loaded = '1';
+                    resolve();
+                };
+                script.onerror = (error) => {
+                    // Drop the failed tag so a retry really fetches the script again.
+                    script.remove();
+                    reject(error);
+                };
                 document.head.appendChild(script);
             });
+        }
+
+        // A phone on a slow or switching connection sometimes fails the first fetch of the
+        // gateway's card script and gets it a moment later (Casari #1012, 2026-12-18: an
+        // iPhone failed, then loaded fine 30s later). Retry once before reporting the form
+        // as unavailable, so only a real failure reaches the merchant's history.
+        async function loadScript(src) {
+            try {
+                await loadScriptOnce(src);
+            } catch (error) {
+                await new Promise((resolve) => setTimeout(resolve, 1500));
+                await loadScriptOnce(src);
+            }
         }
 
         function describeMode(option) {
