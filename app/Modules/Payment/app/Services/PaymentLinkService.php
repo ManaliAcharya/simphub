@@ -153,7 +153,7 @@ class PaymentLinkService
 
         if ($toAdmin !== []) {
             try {
-                Mail::to($toAdmin[0])->send(new PaymentLinkAdminMail($invoice, $session, $paymentUrl));
+                Mail::to($toAdmin[0])->send(new PaymentLinkAdminMail($invoice, $session, $paymentUrl, $pdfContent, $this->invoicePdf->fileName($invoice)));
                 $sent++;
                 $sentTo[] = $toAdmin[0];
             } catch (\Throwable $e) {
@@ -247,7 +247,7 @@ class PaymentLinkService
 
         if ($toAdmin !== []) {
             try {
-                Mail::to($toAdmin[0])->send(new PaymentLinkAdminMail($invoice, $session, $paymentUrl));
+                Mail::to($toAdmin[0])->send(new PaymentLinkAdminMail($invoice, $session, $paymentUrl, $pdfContent, $this->invoicePdf->fileName($invoice)));
                 $sent++;
                 $sentTo[] = $toAdmin[0];
             } catch (\Throwable $e) {
