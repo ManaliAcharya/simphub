@@ -12,13 +12,26 @@
     <link rel="icon" type="image/jpeg" href="{{ asset('images/logo/simphub-favicon.jpeg') }}">
     <link rel="preconnect" href="https://fonts.bunny.net">
     <link href="https://fonts.bunny.net/css?family=space-grotesk:400,500,600,700&display=swap" rel="stylesheet" />
+    @php
+        // The merchant's brand color (Email Settings) tints the page; without one the
+        // original SimpHub orange stays. Tints are mixed with white here, so only valid
+        // #rrggbb values ever reach the CSS.
+        $accentHex = is_string($accent ?? null) && preg_match('/^#[0-9a-fA-F]{6}$/', $accent) ? strtolower($accent) : '#ef8354';
+        $accentRgb = array_map('hexdec', str_split(substr($accentHex, 1), 2));
+        $mix = fn (float $towards, int $target) => implode(', ', array_map(fn ($c) => (int) round($c + ($target - $c) * $towards), $accentRgb));
+        $isDefaultAccent = $accentHex === '#ef8354';
+    @endphp
     <style>
         :root {
             --ink: #10213a;
             --muted: #60708a;
             --card: rgba(255,255,255,0.92);
-            --accent: #ef8354;
-            --accent-dark: #d96b3b;
+            --accent: {{ $accentHex }};
+            --accent-rgb: {{ implode(', ', $accentRgb) }};
+            --accent-dark: {{ $isDefaultAccent ? '#d96b3b' : 'rgb('.$mix(0.18, 0).')' }};
+            --accent-tint: {{ $isDefaultAccent ? 'rgba(255, 245, 239, 0.96)' : 'rgb('.$mix(0.93, 255).')' }};
+            --page-top: {{ $isDefaultAccent ? '#f8efe6' : 'rgb('.$mix(0.92, 255).')' }};
+            --page-mid: {{ $isDefaultAccent ? '#fbf8f4' : 'rgb('.$mix(0.97, 255).')' }};
             --line: rgba(16, 33, 58, 0.12);
         }
         * { box-sizing: border-box; }
@@ -27,9 +40,9 @@
             font-family: "Space Grotesk", sans-serif;
             color: var(--ink);
             background:
-                radial-gradient(circle at top left, rgba(239, 131, 84, 0.28), transparent 34%),
+                radial-gradient(circle at top left, rgba(var(--accent-rgb), 0.28), transparent 34%),
                 radial-gradient(circle at top right, rgba(16, 33, 58, 0.16), transparent 30%),
-                linear-gradient(180deg, #f8efe6 0%, #fbf8f4 54%, #f3f6fb 100%);
+                linear-gradient(180deg, var(--page-top) 0%, var(--page-mid) 54%, #f3f6fb 100%);
             min-height: 100vh;
         }
         .shell {
@@ -97,7 +110,7 @@
         }
         .gateway-choice:hover {
             transform: translateY(-1px);
-            border-color: rgba(239, 131, 84, 0.5);
+            border-color: rgba(var(--accent-rgb), 0.5);
         }
         .gateway-choice input {
             width: 18px;
@@ -129,9 +142,9 @@
         .primary-button:hover { background: var(--accent-dark); }
         .primary-button:disabled { opacity: 0.55; cursor: not-allowed; }
         .gateway-choice.is-selected {
-            border-color: rgba(239, 131, 84, 0.8);
-            box-shadow: 0 0 0 3px rgba(239, 131, 84, 0.18);
-            background: rgba(255, 245, 239, 0.96);
+            border-color: rgba(var(--accent-rgb), 0.8);
+            box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.18);
+            background: var(--accent-tint);
         }
         .gateway-choice.is-disabled {
             opacity: 0.62;
@@ -144,8 +157,25 @@
         }
         .card-panel { margin-top: 22px; }
         .hidden { display: none; }
+        /* Just enough for the one-line card row FluidPay draws; the 220px it used to
+           reserve left a large blank space under the card fields. */
         #fluidpay-payment-form {
-            min-height: 220px;
+            min-height: 48px;
+        }
+        /* "Submitting payment..." dots appear one at a time while the payment processes. */
+        .busy-dots span {
+            opacity: 0;
+            animation: busy-dot 1.2s infinite;
+        }
+        .busy-dots span:nth-child(2) { animation-delay: 0.2s; }
+        .busy-dots span:nth-child(3) { animation-delay: 0.4s; }
+        @keyframes busy-dot {
+            0%, 15% { opacity: 0; }
+            30%, 85% { opacity: 1; }
+            100% { opacity: 0; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .busy-dots span { animation: none; opacity: 1; }
         }
         .field-row {
             display: grid;

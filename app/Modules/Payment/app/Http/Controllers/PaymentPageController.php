@@ -19,6 +19,7 @@ class PaymentPageController extends Controller
         $logoUrl    = null;
         $feeConfig  = null;
         $clientName = null;
+        $brandColor = null;
         // Ties every step of this page visit together in the audit log.
         $visitId    = (string) Str::uuid();
 
@@ -48,6 +49,8 @@ class PaymentPageController extends Controller
                 if ($client) {
                     $logoUrl    = $client->logo_path ? '/storage/' . $client->logo_path : null;
                     $clientName = $client->client_name;
+                    // Brand color from Email Settings tints the page (the layout validates it).
+                    $brandColor = $client->emailConfiguration?->primary_color;
                     $feeConfig  = $this->buildFeeConfig($client, $invoice);
 
                     // Pass only public/non-sensitive credential fields to the frontend tokenizer.
@@ -64,6 +67,7 @@ class PaymentPageController extends Controller
             'logoUrl'      => $logoUrl,
             'feeConfig'    => $feeConfig,
             'clientName'   => $clientName,
+            'brandColor'   => $brandColor,
             'visitId'      => $visitId,
         ]);
     }
