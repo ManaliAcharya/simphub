@@ -96,6 +96,29 @@ class QuickBooksApiClient
         return $data;
     }
 
+    /**
+     * The company's QuickBooks settings (Preferences), e.g. SalesFormsPrefs.AllowShipping:
+     * whether the "Shipping" fields are switched on for invoices. Cached for an hour.
+     */
+    public function fetchPreferences(QuickBooksConnection $connection): array
+    {
+        $cacheKey = "qb_preferences_{$connection->id}";
+
+        $cached = Cache::get($cacheKey);
+        if ($cached !== null) {
+            return $cached;
+        }
+
+        $data = $this->request($connection)
+            ->get('/preferences', $this->minorVersion())
+            ->throw()
+            ->json();
+
+        Cache::put($cacheKey, $data, now()->addHour());
+
+        return $data;
+    }
+
     public function fetchInvoice(QuickBooksConnection $connection, string $invoiceId): array
     {
         return $this->request($connection)

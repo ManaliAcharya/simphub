@@ -4,7 +4,10 @@ namespace Tests\Feature;
 
 use Tests\TestCase;
 
-/** The payment link email greets the customer once, whether or not the firm's template does. */
+/**
+ * The payment link email greets the customer only when the firm has no header of its own:
+ * a firm's header is shown exactly as written, with or without a greeting.
+ */
 class PaymentLinkGreetingTest extends TestCase
 {
     private function render(?string $bodyHeader): string
@@ -26,14 +29,17 @@ class PaymentLinkGreetingTest extends TestCase
         $this->assertStringNotContainsString('Hello <strong>Cabo Q</strong>', $html);
     }
 
-    public function test_a_greeting_without_the_name_also_counts(): void
+    public function test_a_header_without_a_greeting_gets_no_built_in_greeting(): void
     {
-        $this->assertStringNotContainsString('<strong>Cabo Q</strong>,', $this->render('Dear client, your invoice is ready.'));
+        $html = $this->render('We appreciate your business. Please find your invoice details here.');
+
+        $this->assertStringNotContainsString('Hello <strong>Cabo Q</strong>', $html);
+        $this->assertStringNotContainsString('Cabo Q', $html, 'The firm removed the name on purpose.');
     }
 
-    public function test_without_a_greeting_in_the_header_the_built_in_one_stays(): void
+    public function test_with_no_header_at_all_the_built_in_greeting_stays(): void
     {
-        $this->assertStringContainsString('Hello <strong>Cabo Q</strong>,', $this->render('Thank you for your business.'));
         $this->assertStringContainsString('Hello <strong>Cabo Q</strong>,', $this->render(null));
+        $this->assertStringContainsString('Hello <strong>Cabo Q</strong>,', $this->render("  \n "));
     }
 }
