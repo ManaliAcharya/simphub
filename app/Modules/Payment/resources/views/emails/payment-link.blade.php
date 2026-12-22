@@ -23,15 +23,12 @@
             <h2 style="color: #14213d; margin: 0 0 16px; font-size: 20px;">{{ !empty($isRetainer) ? 'Retainer deposit request' : 'Invoice ready for payment' }}</h2>
 
             @php
-                // The firm's own header usually greets the customer ("Hello {customer_name},"):
-                // then ours would say hello twice.
-                $headerText    = trim((string) ($bodyHeader ?? ''));
-                $headerGreets  = $headerText !== '' && (
-                    (! empty($customerName) && mb_stripos($headerText, (string) $customerName) !== false)
-                    || preg_match('/^(hello|hi|hey|dear|good\s+(morning|afternoon|evening))\b/i', $headerText)
-                );
+                // Once the firm writes its own header, the email says exactly what they wrote:
+                // no built-in greeting, even when they removed "Hi {customer_name}" on purpose.
+                // Only an email with no header at all greets the customer for them.
+                $hasOwnHeader = trim((string) ($bodyHeader ?? '')) !== '';
             @endphp
-            @if(!empty($customerName) && ! $headerGreets)
+            @if(!empty($customerName) && ! $hasOwnHeader)
             <p style="margin: 0 0 16px;">Hello <strong>{{ $customerName }}</strong>,</p>
             @endif
 

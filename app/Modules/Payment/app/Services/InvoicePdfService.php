@@ -110,6 +110,7 @@ class InvoicePdfService
     {
         // Fresh per PDF: a long-running queue worker must not reuse an old company profile.
         $this->qbCompanyInfo = [];
+        $this->qbPreferences = [];
 
         try {
             $client = $invoice->pms_client_id
@@ -729,6 +730,46 @@ class InvoicePdfService
         return trim((string) Arr::get($this->fetchQbCompanyInfo($client), 'CompanyInfo.PrimaryPhone.FreeFormNumber', ''));
     }
 
+    /** @var array<string, array> QuickBooks Preferences per client for this PDF. */
+    private array $qbPreferences = [];
+
+    /**
+     * True only when QuickBooks says shipping is off (SalesFormsPrefs.AllowShipping = false).
+     * Not a QuickBooks invoice, or the setting can't be read: false, and the invoice's own
+     * ShipAddr decides as before.
+     */
+    private function qbShippingSwitchedOff(Invoice $invoice): bool
+    {
+        if (strtolower((string) $invoice->pms_source) !== 'quickbooks' || ! $invoice->pms_client_id) {
+            return false;
+        }
+
+        $key = (string) $invoice->pms_client_id;
+
+        if (! array_key_exists($key, $this->qbPreferences)) {
+            try {
+                $connection = QuickBooksConnection::query()
+                    ->where('provider', 'quickbooks')
+                    ->where('pms_client_id', $key)
+                    ->latest('created_at')
+                    ->first();
+
+                $this->qbPreferences[$key] = $connection
+                    ? $this->qbApi->fetchPreferences($this->qbOAuth->ensureValidAccessToken($connection))
+                    : [];
+            } catch (Throwable $e) {
+                Log::warning('QuickBooks preferences fetch for PDF failed.', [
+                    'pms_client_id' => $key,
+                    'error'         => $e->getMessage(),
+                ]);
+
+                $this->qbPreferences[$key] = [];
+            }
+        }
+
+        return Arr::get($this->qbPreferences[$key], 'Preferences.SalesFormsPrefs.AllowShipping') === false;
+    }
+
     /** @var array<string, array> CompanyInfo per client for this PDF (address and phone share one fetch). */
     private array $qbCompanyInfo = [];
 
@@ -794,6 +835,12 @@ class InvoicePdfService
      */
     private function resolveShippingAddress(Invoice $invoice): array
     {
+        // Shipping switched off in QuickBooks (Account and settings > Sales > Shipping):
+        // QuickBooks still copies the customer's address into ShipAddr, so the setting decides.
+        if ($this->qbShippingSwitchedOff($invoice)) {
+            return [];
+        }
+
         $raw = $invoice->raw_payload ?? [];
 
         // No ship-to on the invoice itself (shipping is off in QuickBooks, or the merchant
