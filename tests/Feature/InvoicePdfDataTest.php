@@ -118,6 +118,33 @@ class InvoicePdfDataTest extends TestCase
         $this->assertSame(['9 Dock Rd', 'Miami, FL 33101'], $this->invokePdf('resolveShippingAddress', $invoice));
     }
 
+    /** resolveShippingAddress with QuickBooks' Preferences stood in for $allowShipping. */
+    private function shipToWithPreference(bool $allowShipping): array
+    {
+        $invoice = $this->qbInvoice(
+            ['ShipAddr' => ['Line1' => '123 fake st', 'City' => 'Fort Lauderdale', 'CountrySubDivisionCode' => 'Florida', 'PostalCode' => '33322']],
+            ['pms_client_id' => 'client-1'],
+        );
+
+        $service = app(InvoicePdfService::class);
+        (new \ReflectionProperty(InvoicePdfService::class, 'qbPreferences'))
+            ->setValue($service, ['client-1' => ['Preferences' => ['SalesFormsPrefs' => ['AllowShipping' => $allowShipping]]]]);
+
+        return (new ReflectionMethod(InvoicePdfService::class, 'resolveShippingAddress'))->invoke($service, $invoice);
+    }
+
+    // NorthStar #1060: shipping is off in QuickBooks, yet QuickBooks still put the customer's
+    // address in the invoice's ShipAddr. The QuickBooks setting decides.
+    public function test_no_ship_to_when_shipping_is_switched_off_in_quickbooks(): void
+    {
+        $this->assertSame([], $this->shipToWithPreference(false));
+    }
+
+    public function test_ship_to_shows_when_shipping_is_switched_on_in_quickbooks(): void
+    {
+        $this->assertSame(['123 fake st', 'Fort Lauderdale, Florida 33322'], $this->shipToWithPreference(true));
+    }
+
     private function merchantContact(Invoice $invoice, array $companyInfo, array $cashDetails): ?string
     {
         $service = app(InvoicePdfService::class);
