@@ -3017,7 +3017,8 @@
                                             @php
                                                 $linkFor = $invoice->invoice_number ? 'invoice #' . $invoice->invoice_number : 'this invoice';
                                                 $canSend = !empty($invoice->recipient_emails) && $invoice->has_payment_link;
-                                                $hasMore = $invoice->payment_url || $invoice->can_pause_reminders;
+                                                // Every invoice has at least its PDF under "More".
+                                                $hasMore = true;
                                             @endphp
                                             {{-- One compact row: the main action, History, and the rest under "More". --}}
                                             <div class="ia-actions">
@@ -3083,6 +3084,13 @@
                                                                     data-url="{{ $invoice->payment_url }}"
                                                                     aria-label="Copy the payment link for {{ $linkFor }}">Copy payment link</button>
                                                             @endif
+
+                                                            {{-- The merchant's copy of the invoice, made on request. --}}
+                                                            @php $pdfRoute = route('inbound.clients.invoice-pdf', ['pms_client_id' => $client->pms_client_id, 'invoice' => $invoice->id]); @endphp
+                                                            <a href="{{ $pdfRoute }}" target="_blank" rel="noopener noreferrer" class="ia-item"
+                                                                aria-label="View the PDF of {{ $linkFor }} (opens in a new tab)">View invoice PDF</a>
+                                                            <a href="{{ $pdfRoute }}?download=1" class="ia-item" download
+                                                                aria-label="Download the PDF of {{ $linkFor }}">Download invoice PDF</a>
 
                                                             {{-- Pause stops this invoice's reminders (e.g. a check is in the mail);
                                                                  Resume sends one now and restarts the reminder schedule. --}}

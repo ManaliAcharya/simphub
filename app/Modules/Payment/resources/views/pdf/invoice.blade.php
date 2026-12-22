@@ -194,11 +194,14 @@
         @endif
     </table>
 
+    {{-- No link (the merchant's copy of a paid invoice): no "Pay" block. --}}
+    @if(!empty($paymentUrl))
     <div class="payblock">
         <p>This {{ strtolower($documentLabel ?? 'Invoice') }} can be paid securely online.</p>
         <a href="{{ $paymentUrl }}" class="pay-button">Pay This {{ $documentLabel ?? 'Invoice' }}</a>
         <span class="pay-link">{{ $paymentUrl }}</span>
     </div>
+    @endif
 
     @if(!empty($customerMemo))
     <div class="notes">

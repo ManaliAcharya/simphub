@@ -41,9 +41,72 @@ class InvoicePdfService
     ) {}
 
     /**
+     * The merchant's own copy of the invoice PDF (invoice list "More" menu, "You Got Paid"
+     * email): the same kind of PDF the customer's payment-link email carries — QuickBooks'
+     * own export when the client chose "QB PDF", otherwise the one generated here. A null
+     * $paymentUrl leaves out the "Pay This Invoice" block (e.g. once it's paid).
+     * Never throws; null when no PDF could be made.
+     */
+    public function merchantCopy(Invoice $invoice, ?string $paymentUrl = null): ?string
+    {
+        $native = $this->quickBooksNativePdf($invoice);
+
+        return $native ?? $this->generate($invoice, $paymentUrl);
+    }
+
+    /** "Invoice-1059.pdf", or "Trust-Request-…" for a trust request. */
+    public function fileName(Invoice $invoice): string
+    {
+        $ref   = (string) ($invoice->invoice_number ?? $invoice->external_invoice_id ?? $invoice->id);
+        $ref   = trim((string) preg_replace('/[^A-Za-z0-9._-]+/', '-', $ref), '-') ?: 'invoice';
+        $label = strtoupper((string) $invoice->fund_type) === 'TRUST' ? 'Trust-Request' : 'Invoice';
+
+        return "{$label}-{$ref}.pdf";
+    }
+
+    private function quickBooksNativePdf(Invoice $invoice): ?string
+    {
+        if (strtolower((string) $invoice->pms_source) !== 'quickbooks' || ! $invoice->external_invoice_id) {
+            return null;
+        }
+
+        try {
+            $client = Client::query()->where('pms_client_id', $invoice->pms_client_id)->first();
+
+            if (! $client || ! ($client->qb_use_native_pdf ?? true)) {
+                return null;
+            }
+
+            $connection = QuickBooksConnection::query()
+                ->where('provider', 'quickbooks')
+                ->where('pms_client_id', $client->pms_client_id)
+                ->latest('created_at')
+                ->first();
+
+            if (! $connection) {
+                return null;
+            }
+
+            $pdf = $this->qbApi->fetchInvoicePdf(
+                $this->qbOAuth->ensureValidAccessToken($connection),
+                (string) $invoice->external_invoice_id,
+            );
+
+            return $pdf !== null && $pdf !== '' ? $pdf : null;
+        } catch (Throwable $e) {
+            Log::warning('QuickBooks invoice PDF for the merchant copy failed, using the SimpHub PDF.', [
+                'invoice_id' => $invoice->id,
+                'error'      => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    /**
      * Generated at send time from the invoice's current data — nothing is stored.
      */
-    public function generate(Invoice $invoice, string $paymentUrl): ?string
+    public function generate(Invoice $invoice, ?string $paymentUrl): ?string
     {
         // Fresh per PDF: a long-running queue worker must not reuse an old company profile.
         $this->qbCompanyInfo = [];

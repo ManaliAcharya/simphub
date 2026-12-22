@@ -4,6 +4,7 @@ namespace Modules\Payment\Mail;
 
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
+use Illuminate\Mail\Mailables\Attachment;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
@@ -21,6 +22,9 @@ class PaymentLinkAdminMail extends Mailable
         public Invoice $invoice,
         public PaymentSession $session,
         public string $paymentUrl,
+        // The same invoice PDF the customer email carries, so the firm has a copy too.
+        public ?string $pdfContent = null,
+        public ?string $pdfFileName = null,
     ) {}
 
     public function envelope(): Envelope
@@ -60,5 +64,18 @@ class PaymentLinkAdminMail extends Mailable
             view: 'payment::emails.payment-link-admin',
             with: compact('logoUrl', 'merchantName', 'customerName', 'customerEmail', 'invoiceRef', 'amount', 'currency'),
         );
+    }
+
+    public function attachments(): array
+    {
+        if ($this->pdfContent === null || $this->pdfContent === '') {
+            return [];
+        }
+
+        $name = $this->pdfFileName ?: 'Invoice-'.($this->invoice->invoice_number ?? $this->invoice->id).'.pdf';
+
+        return [
+            Attachment::fromData(fn () => $this->pdfContent, $name)->withMime('application/pdf'),
+        ];
     }
 }
