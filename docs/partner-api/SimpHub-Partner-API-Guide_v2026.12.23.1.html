@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SimpHub Partner API developer guide</title>
+<style>
+:root{--ink:#111827;--ink-2:#374151;--muted:#5b6472;--line:#e5e7eb;--bg:#f7f8fa;--panel:#fff;--sh:#1d4ed8;--ok:#15803d;--bad:#b91c1c;--code:#0f172a}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+a{color:var(--sh)}
+header{background:#fff;border-bottom:1px solid var(--line)}
+.wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+header .wrap{padding-top:22px;padding-bottom:18px}
+h1{font-size:24px;margin:0 0 4px}
+.sub{color:var(--muted);font-size:13.5px;margin:0}
+.tags{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.tag{font-size:12.5px;font-weight:600;border:1px solid var(--line);border-radius:999px;padding:3px 10px;background:#fff;color:var(--ink-2)}
+.tag.live{background:#dcfce7;border-color:#86efac;color:#14532d}
+nav.toc{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:14px;font-size:13.5px}
+main{padding:8px 0 48px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:20px 24px;margin:16px 0;scroll-margin-top:12px}
+h2{font-size:19px;margin:0 0 10px}
+h2 .n{display:inline-block;min-width:26px;height:26px;border-radius:7px;background:var(--ink);color:#fff;font-size:13px;text-align:center;line-height:26px;margin-right:8px;vertical-align:2px}
+h3{font-size:15.5px;margin:20px 0 6px}
+h4{font-size:14.5px;margin:14px 0 4px}
+p{margin:6px 0}
+ul,ol{margin:6px 0;padding-left:22px}
+li{margin:3px 0}
+code{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#f1f3f6;border-radius:4px;padding:1px 5px}
+pre{background:var(--code);color:#e5e7eb;border-radius:9px;padding:12px 14px;overflow:auto;font:12.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;margin:8px 0}
+pre code{background:none;padding:0;color:inherit;font:inherit}
+pre .c{color:#94a3b8}
+pre .k{color:#93c5fd}
+pre .v{color:#fde68a}
+pre .lbl{display:block;color:#94a3b8;font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px}
+table{width:100%;border-collapse:collapse;font-size:14px;margin:8px 0}
+th,td{text-align:left;vertical-align:top;padding:7px 9px;border-top:1px solid var(--line)}
+th{font-size:12.5px;text-transform:uppercase;letter-spacing:.03em;color:var(--muted);border-top:0}
+td code{white-space:nowrap}
+td.wrap-code code{white-space:normal;word-break:break-all}
+.m{display:inline-block;min-width:54px;font:700 11.5px ui-monospace,Menlo,monospace;color:#fff;border-radius:5px;padding:2px 6px;text-align:center;margin-right:6px}
+.GET{background:#1d4ed8}.POST{background:#15803d}
+.req{display:inline-block;font-size:11.5px;font-weight:700;border-radius:4px;padding:1px 6px;background:#fee2e2;color:#991b1b}
+.opt{display:inline-block;font-size:11.5px;font-weight:700;border-radius:4px;padding:1px 6px;background:#f1f3f6;color:#4b5563}
+details{border:1px solid var(--line);border-radius:9px;margin:8px 0;background:#fff}
+summary{cursor:pointer;padding:9px 12px;font-weight:600;list-style-position:inside}
+summary code{font-weight:600}
+details > div{padding:0 12px 10px}
+summary:focus-visible,a:focus-visible{outline:3px solid #2563eb;outline-offset:2px;border-radius:6px}
+.flow{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:10px 0 4px}
+.flow div{border:1px solid var(--line);border-radius:9px;padding:9px 10px;font-size:13px;background:#fbfbfc}
+.flow b{display:block;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+.you{border-color:#93b4f5 !important;background:#eef4ff !important}
+.callout{border-left:4px solid #c2410c;background:#fff7ed;border-radius:0 8px 8px 0;padding:10px 14px;margin:10px 0;font-size:14px}
+.callout.blue{border-color:var(--sh);background:#eef4ff}
+.callout.green{border-color:var(--ok);background:#f0fdf4}
+.check li{list-style:none;margin-left:-22px;padding-left:26px;position:relative}
+.check li::before{content:"";position:absolute;left:0;top:4px;width:15px;height:15px;border:2px solid var(--ok);border-radius:4px}
+.small{font-size:13px;color:var(--muted)}
+footer{color:var(--muted);font-size:12.5px;text-align:center;padding:10px 0 30px}
+.ep{border:1px solid var(--line);border-radius:10px;margin:14px 0;padding:12px 16px 8px;scroll-margin-top:12px}
+.ep > h3{margin:0 0 8px;font-size:16px}
+.url{font:600 14px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:#f1f3f6;border-radius:7px;padding:8px 10px;margin:6px 0 10px;word-break:break-all}
+.facts{display:grid;grid-template-columns:150px 1fr;gap:4px 12px;font-size:14px;margin:6px 0 10px}
+.facts dt{color:var(--muted);font-weight:600}
+.facts dd{margin:0}
+.step{display:grid;grid-template-columns:34px 1fr;gap:12px;margin:16px 0}
+.step .num{width:30px;height:30px;border-radius:50%;background:var(--sh);color:#fff;font-weight:700;text-align:center;line-height:30px}
+.step h3{margin:3px 0 6px}
+.twocol{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media (max-width:820px){.flow{grid-template-columns:1fr 1fr}.twocol{grid-template-columns:1fr}.facts{grid-template-columns:1fr}section{padding:16px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>SimpHub Partner API developer guide</h1>
+    <p class="sub">Edition v2026.12.23.1 &middot; for developers at SimpHub partners &middot; read-only access to client transactions</p>
+    <div class="tags">
+      <span class="tag live">Sandbox</span>
+      <span class="tag">Confidential</span>
+      <span class="tag">Examples use placeholders and fake data</span>
+    </div>
+    <div class="callout blue" role="note" aria-label="Start here" style="margin-top:14px">
+      <p style="margin:0"><b>Start here</b></p>
+      <ol style="margin:6px 0 0;padding-left:20px">
+        <li>Read the <a href="#quick">quick reference</a>: every URL and header on one screen.</li>
+        <li>Follow <a href="#first">your first call, step by step</a>. It walks through one real request with every value filled in.</li>
+        <li>Run the ready-made script (<code>try-partner-api.sh</code> for bash + curl + openssl, or <code>try-partner-api.php</code>) with your credentials file to see a working call before you write code.</li>
+        <li>Then use the <a href="#endpoints">endpoint reference</a> and the code samples in your language.</li>
+      </ol>
+      <p style="margin:8px 0 0"><b>Sandbox vs production:</b> for the sandbox, SimpHub makes your signing key pair and sends it in the credentials file. For production you make your own key pair, keep the private key, and send SimpHub only the public key (<a href="#setup">section 2</a>).</p>
+    </div>
+    <nav class="toc" aria-label="Contents">
+      <a href="#quick">Quick reference</a><a href="#flow">1. How it works</a><a href="#setup">2. Setup</a><a href="#first">3. First call, step by step</a><a href="#headers">4. Headers</a><a href="#endpoints">5. Endpoints</a><a href="#code">6. Code samples</a><a href="#rules">7. Rules</a><a href="#errors">8. Errors</a><a href="#help">9. Help</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+
+<!-- ================================================================== QUICK REFERENCE -->
+<section id="quick" aria-labelledby="h-quick">
+  <h2 id="h-quick">Quick reference</h2>
+  <p>In every example, <code>{BASE_URL}</code> is the <code>base_url</code> from your credentials file, for example <code>https://simphub.example.com</code>. It has no <code>/api</code> at the end; every path below starts with <code>/api</code>.</p>
+
+  <table>
+    <thead><tr><th>What</th><th>Method and full URL</th><th>Auth</th><th>Scope</th></tr></thead>
+    <tbody>
+      <tr><td>Get a token</td><td><span class="m POST">POST</span><code>{BASE_URL}/api/oauth/token</code></td><td>HTTP Basic (client id + secret)</td><td>&mdash;</td></tr>
+      <tr><td>List your clients</td><td><span class="m GET">GET</span><code>{BASE_URL}/api/v1/clients</code></td><td>Bearer token + signature</td><td><code>clients:read</code></td></tr>
+      <tr><td>Transactions of one client</td><td><span class="m GET">GET</span><code>{BASE_URL}/api/v1/clients/{client_id}/transactions</code></td><td>Bearer token + signature</td><td><code>transactions:read</code></td></tr>
+      <tr><td>API contract (OpenAPI)</td><td><span class="m GET">GET</span><code>{BASE_URL}/api/v1/openapi.json</code></td><td>None (public)</td><td>&mdash;</td></tr>
+    </tbody>
+  </table>
+
+  <div class="twocol">
+<pre><span class="lbl">Headers on every /api/v1 call (except openapi.json)</span><span class="k">Authorization:</span>  <span class="v">Bearer spa_...</span>
+<span class="k">X-SH-Key-Id:</span>    <span class="v">ptk_sandbox_...</span>     <span class="c">your signing key id</span>
+<span class="k">X-SH-Timestamp:</span> <span class="v">1796310000</span>          <span class="c">Unix seconds, now</span>
+<span class="k">X-SH-Nonce:</span>     <span class="v">c71e0b4d9a2f...b7d</span>   <span class="c">32 random hex, new each call</span>
+<span class="k">X-SH-Signature:</span> <span class="v">MEQCIG...==</span>         <span class="c">base64, see step 3</span></pre>
+<pre><span class="lbl">Headers on every answer from /api/v1</span><span class="k">Content-Type:</span>   <span class="v">application/json</span>
+<span class="k">X-Request-Id:</span>   <span class="v">req_01KC...</span>         <span class="c">quote it to SimpHub</span>
+<span class="k">X-SH-Key-Id:</span>    <span class="v">smk_...</span>             <span class="c">SimpHub's key that signed it</span>
+<span class="k">X-SH-Timestamp:</span> <span class="v">1796310001</span>
+<span class="k">X-SH-Signature:</span> <span class="v">MEUCID...=</span>          <span class="c">check it before use</span></pre>
+  </div>
+
+  <table>
+    <thead><tr><th>Fact</th><th>Value</th></tr></thead>
+    <tbody>
+      <tr><td>Format</td><td>JSON answers, UTF-8. All calls except the token call are <code>GET</code> with no body.</td></tr>
+      <tr><td>Money</td><td>Whole cents as integers (<code>150000</code> = $1,500.00).</td></tr>
+      <tr><td>Times</td><td>ISO 8601 with the client's time zone offset (<code>2026-11-14T10:32:05-06:00</code>).</td></tr>
+      <tr><td>Token lifetime</td><td>3600 seconds. Reuse it.</td></tr>
+      <tr><td>Signature</td><td>ECDSA P-256 + SHA-256, DER, base64 (algorithm name in JWT terms: ES256 with DER, not raw r|s).</td></tr>
+      <tr><td>Clock window</td><td>&plusmn;300 seconds from SimpHub's clock.</td></tr>
+      <tr><td>Rate limit</td><td>60 calls a minute per client id (answers 429 with <code>Retry-After</code>).</td></tr>
+      <tr><td>Paging</td><td><code>page</code> from 1, <code>pageSize</code> 1&ndash;100 (default 50).</td></tr>
+      <tr><td>Errors</td><td><code>{"error":{"code","message","details"},"requestId"}</code>. Act on <code>code</code>.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ================================================================== 1 -->
+<section id="flow" aria-labelledby="h-flow">
+  <h2 id="h-flow"><span class="n">1</span>How it works</h2>
+  <p>The Partner API lets your server read the payment data of SimpHub clients that have agreed to share it with you. It is read-only: nothing you call can move money or change a record.</p>
+  <div class="flow" role="list">
+    <div class="you" role="listitem"><b>You</b>Get a 1-hour token with your client id and secret.</div>
+    <div class="you" role="listitem"><b>You</b>Sign the request with your private key and send it with the token.</div>
+    <div role="listitem"><b>SimpHub</b>Checks token, address, signature, clock, nonce, rate and scope.</div>
+    <div role="listitem"><b>SimpHub</b>Answers and signs the answer, errors included.</div>
+    <div class="you" role="listitem"><b>You</b>Check SimpHub's signature before you use the answer.</div>
+  </div>
+  <p class="small">Why two layers? The token proves who you are; the signature proves that this exact request came from your server and was not changed or replayed. SimpHub's signature on the answer proves the data really came from SimpHub. Access is per client: you see only the clients SimpHub has granted to your client id. No card numbers, bank numbers, cardholder names or billing addresses ever leave SimpHub through this API.</p>
+</section>
+
+<!-- ================================================================== 2 -->
+<section id="setup" aria-labelledby="h-setup">
+  <h2 id="h-setup"><span class="n">2</span>One-time setup</h2>
+  <h3>Your credentials file</h3>
+  <p>SimpHub sends you one JSON file over a secure channel. It looks like this (values shortened):</p>
+<pre>{
+  <span class="k">"base_url"</span>: <span class="v">"https://simphub.example.com"</span>,          <span class="c">// prefix for every path in this guide</span>
+  <span class="k">"token_url"</span>: <span class="v">"https://simphub.example.com/api/oauth/token"</span>,
+  <span class="k">"openapi_url"</span>: <span class="v">"https://simphub.example.com/api/v1/openapi.json"</span>,
+  <span class="k">"client_id"</span>: <span class="v">"spc_0123456789abcdef01234567"</span>,      <span class="c">// not secret</span>
+  <span class="k">"client_secret"</span>: <span class="v">"sps_..."</span>,                         <span class="c">// SECRET: shown once, SimpHub keeps only a hash</span>
+  <span class="k">"signing_key_id"</span>: <span class="v">"ptk_sandbox_20261218_a1b2c3"</span>,  <span class="c">// sandbox only: your key id</span>
+  <span class="k">"signing_private_key"</span>: <span class="v">"-----BEGIN PRIVATE KEY-----\n..."</span>,  <span class="c">// sandbox only, SECRET</span>
+  <span class="k">"simphub_public_keys"</span>: { <span class="v">"smk_...": "-----BEGIN PUBLIC KEY-----\n..."</span> }  <span class="c">// to check answers</span>
+}</pre>
+  <ul>
+    <li>Put <code>client_secret</code> and <code>signing_private_key</code> in your server's secret store. Never in code, git, logs, a browser or a mobile app.</li>
+    <li>Put <code>simphub_public_keys</code> in your config. They are public.</li>
+  </ul>
+
+  <h3>What SimpHub needs from you</h3>
+  <ul>
+    <li><b>For production:</b> your public signing key and a key id you choose (see below).</li>
+    <li><b>Optional, recommended:</b> the public IP addresses of the servers that will call the API. SimpHub then refuses calls from anywhere else, even with valid credentials.</li>
+    <li>A technical contact for key rotation and service notices.</li>
+  </ul>
+
+  <h3>Make your own key pair (production)</h3>
+<pre><span class="c"># ECDSA P-256. Keep private.pem in your secret store; send SimpHub only public.pem.</span>
+openssl ecparam -name prime256v1 -genkey -noout -out ec.pem
+openssl pkcs8 -topk8 -nocrypt -in ec.pem -out private.pem
+openssl ec -in ec.pem -pubout -out public.pem</pre>
+  <p class="small">Key id: 1 to 64 characters of <code>A-Z a-z 0-9 _ . -</code>, not starting with <code>smk_</code> (that prefix is SimpHub's). A date in it helps with rotation, for example <code>acme_2027a</code>.</p>
+
+  <h3>Rotation</h3>
+  <ul>
+    <li><b>Secret:</b> ask SimpHub for a new one. The old one keeps working until you confirm the switch and SimpHub revokes it, so there is no downtime.</li>
+    <li><b>Your signing key:</b> send the new public key with a new key id. Both work until the old one is revoked.</li>
+    <li><b>SimpHub's signing key:</b> answers name their key in <code>X-SH-Key-Id</code>. Keep a map of key id to public key, and refresh it from <code>/api/v1/openapi.json</code> (<code>info.x-simphub-signing-keys</code>) when you meet a key id you do not know. Never trust a key that comes only with the answer itself.</li>
+  </ul>
+</section>
+
+<!-- ================================================================== 3 -->
+<section id="first" aria-labelledby="h-first">
+  <h2 id="h-first"><span class="n">3</span>Your first call, step by step</h2>
+  <p>We build one complete request: <b>November 2026 terminal transactions of one client, 50 per page</b>. Every value is filled in so you can see exactly what goes where. The same request is vector 1 in the test vectors file, so you can check your own code against it.</p>
+  <table>
+    <thead><tr><th>Example value</th><th>Used as</th></tr></thead>
+    <tbody>
+      <tr><td><code>https://simphub.example.com</code></td><td>base URL</td></tr>
+      <tr><td><code>spc_0123456789abcdef01234567</code></td><td>client id</td></tr>
+      <tr><td><code>9d3c1a52-6f0e-4b8a-9c71-2e5d4f6a8b10</code></td><td>the SimpHub client you read (from <code>GET /api/v1/clients</code>)</td></tr>
+      <tr><td><code>ptk_sandbox_20261218_a1b2c3</code></td><td>your signing key id</td></tr>
+      <tr><td><code>1796310000</code></td><td>the time now, in Unix seconds</td></tr>
+      <tr><td><code>c71e0b4d9a2f6e8c3b5d7f9a1c3e5b7d</code></td><td>a fresh random nonce</td></tr>
+    </tbody>
+  </table>
+
+  <!-- step 1 -->
+  <div class="step"><div class="num">1</div><div>
+    <h3>Get a token</h3>
+    <p>Send your client id and secret as HTTP Basic auth, and <code>grant_type=client_credentials</code> as a form body. This is the only call that is not signed.</p>
+<pre><span class="lbl">curl</span>curl -X POST "https://simphub.example.com/api/oauth/token" \
+  -u "spc_0123456789abcdef01234567:sps_YOUR_SECRET" \
+  -d "grant_type=client_credentials"</pre>
+<pre><span class="lbl">The raw HTTP request that sends</span>POST /api/oauth/token HTTP/1.1
+Host: simphub.example.com
+Authorization: Basic c3BjXzAxMjM0NTY3ODlhYmNkZWYwMTIzNDU2NzpzcHNfLi4u   <span class="c">base64("client_id:client_secret")</span>
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=client_credentials</pre>
+<pre><span class="lbl">Answer: 200 OK</span>{
+  "access_token": "spa_Q2xpZW50Q3JlZGVudGlhbHNFeGFtcGxlVG9rZW4wMDAw",
+  "token_type": "Bearer",
+  "expires_in": 3600,
+  "scope": "clients:read transactions:read",
+  "requestId": "req_01kcq0example0000000000001"
+}</pre>
+    <p class="small">Keep <code>access_token</code> and reuse it for the next hour. Get a new one shortly before it expires, or when a call answers 401 <code>invalid_token</code>.</p>
+  </div></div>
+
+  <!-- step 2 -->
+  <div class="step"><div class="num">2</div><div>
+    <h3>Build the text to sign</h3>
+    <p>The URL you will call is:</p>
+    <div class="url">https://simphub.example.com/api/v1/clients/9d3c1a52-6f0e-4b8a-9c71-2e5d4f6a8b10/transactions?channel=terminal&amp;month=2026-11&amp;pageSize=50</div>
+    <p>Split it into the parts the signature needs, then write these <b>9 lines</b>, joined with a single line feed (<code>\n</code>), with <b>no line feed after the last line</b>:</p>
+    <table>
+      <thead><tr><th>#</th><th>Line</th><th>Value in this example</th><th>Rule</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>Fixed text</td><td><code>SIMPHUB-PARTNER-V1</code></td><td>Always this.</td></tr>
+        <tr><td>2</td><td>Method</td><td><code>GET</code></td><td>Upper case.</td></tr>
+        <tr><td>3</td><td>Path</td><td class="wrap-code"><code>/api/v1/clients/9d3c1a52-6f0e-4b8a-9c71-2e5d4f6a8b10/transactions</code></td><td>Starts with <code>/api</code>. No host, no <code>?</code>, no query.</td></tr>
+        <tr><td>4</td><td>Query</td><td><code>channel=terminal&amp;month=2026-11&amp;pageSize=50</code></td><td>Sorted by name, RFC 3986 encoded (space = <code>%20</code>). Empty line if there is no query.</td></tr>
+        <tr><td>5</td><td>Client id</td><td><code>spc_0123456789abcdef01234567</code></td><td>Yours.</td></tr>
+        <tr><td>6</td><td>Timestamp</td><td><code>1796310000</code></td><td>Same value you send in <code>X-SH-Timestamp</code>.</td></tr>
+        <tr><td>7</td><td>Nonce</td><td><code>c71e0b4d9a2f6e8c3b5d7f9a1c3e5b7d</code></td><td>Same value you send in <code>X-SH-Nonce</code>.</td></tr>
+        <tr><td>8</td><td>Idempotency key</td><td><i>(empty line)</i></td><td>Always empty today: every endpoint is read-only.</td></tr>
+        <tr><td>9</td><td>Body hash</td><td class="wrap-code"><code>e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855</code></td><td>SHA-256 hex (lower case) of the body. A GET has no body, so this is always the hash of the empty string shown here.</td></tr>
+      </tbody>
+    </table>
+<pre><span class="lbl">The text to sign, exactly (9 lines, line 8 is empty)</span>SIMPHUB-PARTNER-V1
+GET
+/api/v1/clients/9d3c1a52-6f0e-4b8a-9c71-2e5d4f6a8b10/transactions
+channel=terminal&amp;month=2026-11&amp;pageSize=50
+spc_0123456789abcdef01234567
+1796310000
+c71e0b4d9a2f6e8c3b5d7f9a1c3e5b7d
+
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855</pre>
+    <div class="callout"><b>Most common mistake:</b> the query in line 4 is not sorted, or is encoded differently from the URL you send. Sort the parameters by name (<code>channel</code>, <code>month</code>, <code>pageSize</code>), then send the URL with the query in that same order. <code>?pageSize=50&amp;month=2026-11</code> signed as-is gives 401 <code>signature_invalid</code>.</div>
+  </div></div>
+
+  <!-- step 3 -->
+  <div class="step"><div class="num">3</div><div>
+    <h3>Sign the text</h3>
+    <p>Sign the bytes of the text with your private key using ECDSA P-256 and SHA-256. Take the DER signature and base64-encode it on one line. That string is <code>X-SH-Signature</code>.</p>
+<pre><span class="lbl">With openssl (request.txt holds the 9 lines, no line feed at the end)</span>openssl dgst -sha256 -sign private.pem request.txt | openssl base64 -A
+<span class="c"># MEQCIGktulnXq6/1f5twf9qAWCel9x4qoYsA0p21iJTrkeuKAiAGZZHox+G7Tuptyz7RUOwe7j/ydBChMGFg/yARt/nVVw==</span></pre>
+    <p class="small">ECDSA signatures contain randomness, so signing the same text twice gives two different strings. Both are valid. That is why the test vectors ask you to check that a signature <i>verifies</i>, not that it matches.</p>
+  </div></div>
+
+  <!-- step 4 -->
+  <div class="step"><div class="num">4</div><div>
+    <h3>Send the request</h3>
+<pre><span class="lbl">curl</span>curl "https://simphub.example.com/api/v1/clients/9d3c1a52-6f0e-4b8a-9c71-2e5d4f6a8b10/transactions?channel=terminal&amp;month=2026-11&amp;pageSize=50" \
+  -H "Authorization: Bearer spa_Q2xpZW50Q3JlZGVudGlhbHNFeGFtcGxlVG9rZW4wMDAw" \
+  -H "X-SH-Key-Id: ptk_sandbox_20261218_a1b2c3" \
+  -H "X-SH-Timestamp: 1796310000" \
+  -H "X-SH-Nonce: c71e0b4d9a2f6e8c3b5d7f9a1c3e5b7d" \
+  -H "X-SH-Signature: MEQCIGktulnXq6/1f5twf9qAWCel9x4qoYsA0p21iJTrkeuKAiAGZZHox+G7Tuptyz7RUOwe7j/ydBChMGFg/yARt/nVVw=="</pre>
+<pre><span class="lbl">The raw HTTP request</span>GET /api/v1/clients/9d3c1a52-6f0e-4b8a-9c71-2e5d4f6a8b10/transactions?channel=terminal&amp;month=2026-11&amp;pageSize=50 HTTP/1.1
+Host: simphub.example.com
+Accept: application/json
+Authorization: Bearer spa_Q2xpZW50Q3JlZGVudGlhbHNFeGFtcGxlVG9rZW4wMDAw
+X-SH-Key-Id: ptk_sandbox_20261218_a1b2c3
+X-SH-Timestamp: 1796310000
+X-SH-Nonce: c71e0b4d9a2f6e8c3b5d7f9a1c3e5b7d
+X-SH-Signature: MEQCIGktulnXq6/1f5twf9qAWCel9x4qoYsA0p21iJTrkeuKAiAGZZHox+G7Tuptyz7RUOwe7j/ydBChMGFg/yARt/nVVw==</pre>
+  </div></div>
+
+  <!-- step 5 -->
+  <div class="step"><div class="num">5</div><div>
+    <h3>Check SimpHub's answer</h3>
+<pre><span class="lbl">The raw HTTP answer</span>HTTP/1.1 200 OK
+Content-Type: application/json
+Cache-Control: no-store
+X-Request-Id: req_01kcq0example0000000000002
+X-SH-Key-Id: smk_2026a
+X-SH-Timestamp: 1796310001
+X-SH-Signature: MEUCIQD...base64...=
+
+{"client":{"client_id":"9d3c1a52-6f0e-4b8a-9c71-2e5d4f6a8b10","name":"Example Law Group"}, ... }</pre>
+    <p>Before you parse the body, rebuild this text (8 lines, joined with <code>\n</code>, no line feed at the end) and verify <code>X-SH-Signature</code> against it with the public key named by <code>X-SH-Key-Id</code>:</p>
+<pre>SIMPHUB-RESPONSE-V1
+200                                      <span class="c">the HTTP status</span>
+GET                                      <span class="c">your method</span>
+/api/v1/clients/9d3c1a52-6f0e-4b8a-9c71-2e5d4f6a8b10/transactions   <span class="c">your path</span>
+c71e0b4d9a2f6e8c3b5d7f9a1c3e5b7d         <span class="c">YOUR request's nonce</span>
+spc_0123456789abcdef01234567             <span class="c">your client id</span>
+1796310001                               <span class="c">X-SH-Timestamp of the answer</span>
+{sha256 hex of the raw body bytes}</pre>
+<pre><span class="lbl">With openssl (answer.txt holds those 8 lines; body.json the raw body)</span>openssl dgst -sha256 -hex body.json                      <span class="c"># line 8 = the hex after "= "</span>
+echo "MEUCIQD..." | openssl base64 -d -A &gt; answer.sig
+openssl dgst -sha256 -verify simphub-public.pem -signature answer.sig answer.txt
+<span class="c"># Verified OK</span></pre>
+    <p class="small">If verification fails, or the headers are missing, treat the answer like a network error: do not use it, and retry later with a new nonce. Because line 5 is your nonce, an answer can never be replayed onto another request.</p>
+  </div></div>
+
+  <div class="callout green"><b>All of the above in one script.</b> <code>try-partner-api.sh</code> does steps 1 to 5 with bash, curl and openssl. Fill in the five settings at the top, then run:
+<pre style="margin:8px 0 0">./try-partner-api.sh /api/v1/clients
+./try-partner-api.sh /api/v1/clients/9d3c1a52-6f0e-4b8a-9c71-2e5d4f6a8b10/transactions "channel=terminal&amp;month=2026-11&amp;pageSize=50"</pre>
+  It prints the status, the body and <code>SimpHub signature: VALID</code>. With PHP 8 you can instead run <code>php try-partner-api.php credentials.json /api/v1/clients</code>, which reads the credentials file directly.</div>
+</section>
+
+<!-- ================================================================== 4 -->
+<section id="headers" aria-labelledby="h-headers">
+  <h2 id="h-headers"><span class="n">4</span>Headers</h2>
+  <h3>Request headers</h3>
+  <table>
+    <thead><tr><th>Header</th><th>On</th><th>Format</th><th>Example</th></tr></thead>
+    <tbody>
+      <tr><td><code>Authorization</code></td><td>token call</td><td><code>Basic</code> + base64 of <code>client_id:client_secret</code></td><td><code>Basic c3BjXzAx...</code></td></tr>
+      <tr><td><code>Content-Type</code></td><td>token call</td><td><code>application/x-www-form-urlencoded</code></td><td>(curl <code>-d</code> sets it)</td></tr>
+      <tr><td><code>Authorization</code></td><td>every /api/v1 call</td><td><code>Bearer</code> + the <code>access_token</code></td><td><code>Bearer spa_Q2xp...</code></td></tr>
+      <tr><td><code>X-SH-Key-Id</code></td><td>every /api/v1 call</td><td>your signing key id</td><td><code>ptk_sandbox_20261218_a1b2c3</code></td></tr>
+      <tr><td><code>X-SH-Timestamp</code></td><td>every /api/v1 call</td><td>Unix seconds (digits only), within 300 s of real time</td><td><code>1796310000</code></td></tr>
+      <tr><td><code>X-SH-Nonce</code></td><td>every /api/v1 call</td><td>exactly 32 lower-case hex characters (16 random bytes), never reused</td><td><code>c71e0b4d9a2f6e8c3b5d7f9a1c3e5b7d</code></td></tr>
+      <tr><td><code>X-SH-Signature</code></td><td>every /api/v1 call</td><td>base64 of the DER ECDSA signature of the 9-line text</td><td><code>MEQCIGktulnX...</code></td></tr>
+      <tr><td><code>Accept</code></td><td>optional</td><td><code>application/json</code></td><td></td></tr>
+    </tbody>
+  </table>
+  <p class="small"><code>/api/v1/openapi.json</code> needs no headers. Header names are case-insensitive.</p>
+
+  <h3>Answer headers</h3>
+  <table>
+    <thead><tr><th>Header</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><code>X-Request-Id</code></td><td>Unique id of this call; the same value is <code>requestId</code> in the body. Log it and quote it to SimpHub.</td></tr>
+      <tr><td><code>X-SH-Key-Id</code></td><td>Which SimpHub key signed the answer (<code>smk_...</code>).</td></tr>
+      <tr><td><code>X-SH-Timestamp</code></td><td>When SimpHub signed it, Unix seconds. Line 7 of the answer text.</td></tr>
+      <tr><td><code>X-SH-Signature</code></td><td>SimpHub's signature of the 8-line answer text.</td></tr>
+      <tr><td><code>Retry-After</code></td><td>On 429 only: seconds to wait.</td></tr>
+      <tr><td><code>Cache-Control: no-store</code></td><td>Do not cache answers in shared caches.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ================================================================== 5 -->
+<section id="endpoints" aria-labelledby="h-endpoints">
+  <h2 id="h-endpoints"><span class="n">5</span>Endpoints</h2>
+
+  <!-- token -->
+  <div class="ep" id="ep-token">
+    <h3><span class="m POST">POST</span>Get a token</h3>
+    <div class="url">{BASE_URL}/api/oauth/token</div>
+    <dl class="facts">
+      <dt>Auth</dt><dd>HTTP Basic: <code>client_id:client_secret</code>. Not signed.</dd>
+      <dt>Body</dt><dd>Form: <code>grant_type=client_credentials</code> <span class="req">required</span>; <code>scope</code> <span class="opt">optional</span>, space-separated, to ask for fewer scopes than you were granted.</dd>
+      <dt>Answer</dt><dd><code>access_token</code>, <code>token_type</code> (<code>Bearer</code>), <code>expires_in</code> (seconds), <code>scope</code>, <code>requestId</code>.</dd>
+    </dl>
+<pre><span class="lbl">Errors (OAuth shape)</span>{"error": "invalid_client", "error_description": "The client id or secret is wrong, or the client is not active.", "requestId": "req_..."}</pre>
+    <table>
+      <thead><tr><th>Status</th><th><code>error</code></th><th>Cause</th></tr></thead>
+      <tbody>
+        <tr><td>401</td><td><code>invalid_client</code></td><td>Wrong client id or secret, or the client id is suspended.</td></tr>
+        <tr><td>403</td><td><code>access_denied</code></td><td>Your address is not on your IP allowlist.</td></tr>
+        <tr><td>400</td><td><code>unsupported_grant_type</code></td><td><code>grant_type</code> missing or not <code>client_credentials</code>.</td></tr>
+        <tr><td>400</td><td><code>invalid_scope</code></td><td>You asked for a scope you were not granted.</td></tr>
+        <tr><td>429</td><td><code>slow_down</code></td><td>More than 30 tokens a minute, or 10 failed tries in 15 minutes from one address. Wait <code>Retry-After</code>.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- clients -->
+  <div class="ep" id="ep-clients">
+    <h3><span class="m GET">GET</span>List your clients</h3>
+    <div class="url">{BASE_URL}/api/v1/clients</div>
+    <dl class="facts">
+      <dt>Auth</dt><dd>Bearer token + signed headers (<a href="#headers">section 4</a>). Scope <code>clients:read</code>.</dd>
+      <dt>Use it for</dt><dd>Finding the <code>client_id</code> of each client SimpHub has granted you, and its time zone.</dd>
+    </dl>
+    <table>
+      <thead><tr><th>Query parameter</th><th></th><th>Type</th><th>Example</th><th>Notes</th></tr></thead>
+      <tbody>
+        <tr><td><code>page</code></td><td><span class="opt">optional</span></td><td>integer &ge; 1</td><td><code>2</code></td><td>Default 1.</td></tr>
+        <tr><td><code>pageSize</code></td><td><span class="opt">optional</span></td><td>integer 1&ndash;100</td><td><code>100</code></td><td>Default 50.</td></tr>
+      </tbody>
+    </table>
+<pre><span class="lbl">Request</span>GET {BASE_URL}/api/v1/clients?page=1&amp;pageSize=50
+<span class="c"># signed query line: page=1&amp;pageSize=50   (or an empty line when you send no query)</span></pre>
+<pre><span class="lbl">Answer: 200 OK</span>{
+  "items": [
+    {"client_id": "9d3c1a52-6f0e-4b8a-9c71-2e5d4f6a8b10", "name": "Example Law Group", "timezone": "America/Chicago"}
+  ],
+  "page": 1, "pageSize": 50, "total": 1, "totalPages": 1,
+  "requestId": "req_01kcq0example0000000000003"
+}</pre>
+    <table>
+      <thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td><code>items[].client_id</code></td><td>string (UUID)</td><td>Use it in the transactions URL.</td></tr>
+        <tr><td><code>items[].name</code></td><td>string</td><td>The client's name in SimpHub.</td></tr>
+        <tr><td><code>items[].timezone</code></td><td>string (IANA)</td><td>The time zone SimpHub uses for this client's periods and times.</td></tr>
+        <tr><td><code>page</code>, <code>pageSize</code>, <code>total</code>, <code>totalPages</code></td><td>integer</td><td>Paging. Sorted by name.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- transactions -->
+  <div class="ep" id="ep-tx">
+    <h3><span class="m GET">GET</span>Transactions of one client</h3>
+    <div class="url">{BASE_URL}/api/v1/clients/{client_id}/transactions</div>
+    <dl class="facts">
+      <dt>Auth</dt><dd>Bearer token + signed headers (<a href="#headers">section 4</a>). Scope <code>transactions:read</code>.</dd>
+      <dt>Path parameter</dt><dd><code>client_id</code> <span class="req">required</span>: a UUID from <code>GET /api/v1/clients</code>.</dd>
+      <dt>Order</dt><dd>Newest first.</dd>
+    </dl>
+    <h4>Query parameters</h4>
+    <p>Send <b>exactly one</b> period: <code>from</code> + <code>to</code>, <b>or</b> <code>month</code>, <b>or</b> <code>year</code>. Periods are read in the client's time zone, both ends included.</p>
+    <table>
+      <thead><tr><th>Parameter</th><th></th><th>Format</th><th>Example</th><th>Notes</th></tr></thead>
+      <tbody>
+        <tr><td><code>from</code> + <code>to</code></td><td><span class="req">one period</span></td><td><code>YYYY-MM-DD</code></td><td><code>from=2026-11-01&amp;to=2026-11-15</code></td><td>Both needed. At most 366 days. <code>from</code> not after <code>to</code>.</td></tr>
+        <tr><td><code>month</code></td><td><span class="req">one period</span></td><td><code>YYYY-MM</code></td><td><code>month=2026-11</code></td><td>The whole month.</td></tr>
+        <tr><td><code>year</code></td><td><span class="req">one period</span></td><td><code>YYYY</code></td><td><code>year=2026</code></td><td>The whole year. Years 2000&ndash;2100.</td></tr>
+        <tr><td><code>type</code></td><td><span class="opt">optional</span></td><td><code>payment</code> | <code>refund</code></td><td><code>type=refund</code></td><td></td></tr>
+        <tr><td><code>method</code></td><td><span class="opt">optional</span></td><td><code>card</code> | <code>ach</code></td><td><code>method=ach</code></td><td></td></tr>
+        <tr><td><code>channel</code></td><td><span class="opt">optional</span></td><td><code>online</code> | <code>terminal</code></td><td><code>channel=terminal</code></td><td><code>terminal</code> = card present, in person.</td></tr>
+        <tr><td><code>status</code></td><td><span class="opt">optional</span></td><td>upper-case word</td><td><code>status=CAPTURED</code></td><td>See <code>status</code> below.</td></tr>
+        <tr><td><code>page</code></td><td><span class="opt">optional</span></td><td>integer &ge; 1</td><td><code>page=2</code></td><td>Default 1.</td></tr>
+        <tr><td><code>pageSize</code></td><td><span class="opt">optional</span></td><td>integer 1&ndash;100</td><td><code>pageSize=100</code></td><td>Default 50.</td></tr>
+      </tbody>
+    </table>
+    <p class="small">Any other parameter, an empty value or a repeated parameter is refused with 400, so a typo never passes unnoticed.</p>
+
+    <h4>Example requests</h4>
+<pre><span class="c"># A month                                       signed query line</span>
+GET {BASE_URL}/api/v1/clients/{client_id}/transactions?month=2026-11                       month=2026-11
+<span class="c"># A date range, refunds only</span>
+GET {BASE_URL}/api/v1/clients/{client_id}/transactions?from=2026-11-01&amp;to=2026-11-15&amp;type=refund   from=2026-11-01&amp;to=2026-11-15&amp;type=refund
+<span class="c"># A whole year, ACH only, page 3 of 100 per page</span>
+GET {BASE_URL}/api/v1/clients/{client_id}/transactions?method=ach&amp;page=3&amp;pageSize=100&amp;year=2026   method=ach&amp;page=3&amp;pageSize=100&amp;year=2026</pre>
+
+    <h4>Answer: 200 OK</h4>
+<pre>{
+  "client":  {"client_id": "9d3c1a52-6f0e-4b8a-9c71-2e5d4f6a8b10", "name": "Example Law Group"},
+  "period":  {"from": "2026-11-01", "to": "2026-11-30", "timezone": "America/Chicago"},
+  "summary": {"count": 2, "payments_cents": 150000, "refunds_cents": 25000, "fees_cents": 5250,
+              "net_cents": 119750, "currency": "USD"},
+  "items": [
+    {
+      "transaction_id": "683c424a-9276-427b-ae78-7dd68110dd27",
+      "gateway_txn_id": "txn_EXAMPLE_2",
+      "type": "refund",
+      "status": "REFUNDED",
+      "method": "card",
+      "channel": "terminal",
+      "gateway": "terminalhub",
+      "amount_cents": 25000,
+      "fee_cents": 0,
+      "currency": "USD",
+      "card_brand": "visa",
+      "card_last4": "1111",
+      "invoice_number": "INV-1042",
+      "external_invoice_id": "ext-5521",
+      "parent_transaction_id": "051690ce-fc4f-46b9-95ce-9fb89555d0b9",
+      "ach": null,
+      "created_at": "2026-11-20T15:04:11-06:00",
+      "settled_at": null
+    },
+    {
+      "transaction_id": "051690ce-fc4f-46b9-95ce-9fb89555d0b9",
+      "type": "payment", "status": "CAPTURED", "amount_cents": 150000, "fee_cents": 5250,
+      "...": "same fields as above"
+    }
+  ],
+  "page": 1, "pageSize": 50, "total": 2, "totalPages": 1,
+  "requestId": "req_01kcq0example0000000000004"
+}</pre>
+
+    <h4>Fields</h4>
+    <table>
+      <thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+      <tbody>
+        <tr><td><code>client</code></td><td>object</td><td>The client you asked for.</td></tr>
+        <tr><td><code>period.from</code>, <code>period.to</code></td><td>date</td><td>First and last day covered, in <code>period.timezone</code>.</td></tr>
+        <tr><td><code>summary.count</code></td><td>integer</td><td>Rows in the whole period and filters (same as <code>total</code>).</td></tr>
+        <tr><td><code>summary.payments_cents</code></td><td>integer</td><td>Sum of captured payments (<code>type=payment</code>, <code>status=CAPTURED</code>).</td></tr>
+        <tr><td><code>summary.refunds_cents</code></td><td>integer</td><td>Sum of completed refunds (<code>type=refund</code>, <code>status=REFUNDED</code>).</td></tr>
+        <tr><td><code>summary.fees_cents</code></td><td>integer</td><td>Fees on captured payments.</td></tr>
+        <tr><td><code>summary.net_cents</code></td><td>integer</td><td>payments &minus; refunds &minus; fees.</td></tr>
+        <tr><td><code>summary.currency</code></td><td>string | null</td><td>ISO currency, or <code>null</code> if the period mixes currencies.</td></tr>
+        <tr><td><code>items[].transaction_id</code></td><td>string (UUID)</td><td>SimpHub's id. Stable; use it to de-duplicate.</td></tr>
+        <tr><td><code>items[].gateway_txn_id</code></td><td>string | null</td><td>The payment processor's reference.</td></tr>
+        <tr><td><code>items[].type</code></td><td>string</td><td><code>payment</code> or <code>refund</code>.</td></tr>
+        <tr><td><code>items[].status</code></td><td>string</td><td>For example <code>CAPTURED</code>, <code>REFUNDED</code>, <code>FAILED</code>, <code>VOIDED</code>, <code>RETURNED</code> (ACH sent back by the bank). Treat unknown values as "not a completed payment".</td></tr>
+        <tr><td><code>items[].method</code></td><td>string | null</td><td><code>card</code>, <code>ach</code>, or <code>null</code> if unknown.</td></tr>
+        <tr><td><code>items[].channel</code></td><td>string</td><td><code>terminal</code> (in person) or <code>online</code> (payment link or checkout).</td></tr>
+        <tr><td><code>items[].gateway</code></td><td>string</td><td>The processor that handled it.</td></tr>
+        <tr><td><code>items[].amount_cents</code>, <code>fee_cents</code></td><td>integer</td><td>Always positive; <code>type</code> gives the direction.</td></tr>
+        <tr><td><code>items[].currency</code></td><td>string</td><td>ISO currency, upper case.</td></tr>
+        <tr><td><code>items[].card_brand</code>, <code>card_last4</code></td><td>string | null</td><td>Terminal payments only; <code>null</code> otherwise.</td></tr>
+        <tr><td><code>items[].invoice_number</code></td><td>string | null</td><td>The invoice number as SimpHub knows it.</td></tr>
+        <tr><td><code>items[].external_invoice_id</code></td><td>string | null</td><td>The invoice id in the client's practice-management system.</td></tr>
+        <tr><td><code>items[].parent_transaction_id</code></td><td>string | null</td><td>For a refund, the payment it refunds.</td></tr>
+        <tr><td><code>items[].ach</code></td><td>object | null</td><td>ACH only: <code>settlement_status</code>, <code>settled_at</code>, <code>returned_at</code>, <code>return_code</code>, <code>return_reason</code>.</td></tr>
+        <tr><td><code>items[].created_at</code>, <code>settled_at</code></td><td>string | null</td><td>ISO 8601 with the client's offset.</td></tr>
+      </tbody>
+    </table>
+    <h4>Errors specific to this endpoint</h4>
+    <table>
+      <thead><tr><th>Status</th><th><code>code</code></th><th>Example cause</th></tr></thead>
+      <tbody>
+        <tr><td>404</td><td><code>client_not_found</code></td><td>The <code>client_id</code> does not exist or was not granted to you (same answer for both).</td></tr>
+        <tr><td>422</td><td><code>invalid_period</code></td><td><code>month=2026-11&amp;year=2026</code> (two periods), <code>month=2026-13</code>, <code>from</code> without <code>to</code>, a range over 366 days.</td></tr>
+        <tr><td>400</td><td><code>invalid_request</code></td><td><code>chanel=terminal</code> (unknown), <code>type=</code> (empty), <code>pageSize=500</code>. <code>details.issues</code> lists each one.</td></tr>
+      </tbody>
+    </table>
+<pre><span class="lbl">Example 400</span>{"error": {"code": "invalid_request", "message": "The query string is not valid.",
+           "details": {"issues": [{"field": "chanel", "problem": "unknown parameter"}]}},
+ "requestId": "req_..."}</pre>
+  </div>
+
+  <!-- openapi -->
+  <div class="ep" id="ep-openapi">
+    <h3><span class="m GET">GET</span>API contract</h3>
+    <div class="url">{BASE_URL}/api/v1/openapi.json</div>
+    <p>Public, no headers needed. OpenAPI 3.0 description of every endpoint, plus SimpHub's current public signing keys under <code>info.x-simphub-signing-keys</code>. Note: OpenAPI lists paths relative to its server URL (<code>{BASE_URL}/api</code>); the path you <b>sign</b> is always the full path starting with <code>/api</code>.</p>
+  </div>
+</section>
+
+<!-- ================================================================== 6 -->
+<section id="code" aria-labelledby="h-code">
+  <h2 id="h-code"><span class="n">6</span>Code samples</h2>
+  <p>Each sample is one function: it signs a <code>GET</code>, sends it, checks SimpHub's signature and returns the status and the parsed body. You supply <code>BASE_URL</code>, <code>CLIENT_ID</code>, <code>KEY_ID</code>, <code>PRIVATE_KEY_PEM</code>, <code>SIMPHUB_PUBLIC_KEYS</code> (key id &rarr; PEM) and a <code>token()</code> function that returns a cached access token. Call it like <code>simphub('GET', '/api/v1/clients/' . $id . '/transactions', ['month' =&gt; '2026-11'])</code>.</p>
+
+  <details open>
+    <summary>PHP 8</summary>
+    <div>
+<pre>function simphub(string $method, string $path, array $query = []): array {
+  ksort($query, SORT_STRING);                                  <span class="c">// sort by name</span>
+  $qs = http_build_query($query, '', '&amp;', PHP_QUERY_RFC3986); <span class="c">// RFC 3986, space = %20</span>
+  $ts = (string) time();
+  $nonce = bin2hex(random_bytes(16));
+  $text = implode("\n", ['SIMPHUB-PARTNER-V1', $method, $path, $qs, CLIENT_ID, $ts, $nonce, '', hash('sha256', '')]);
+  openssl_sign($text, $sig, PRIVATE_KEY_PEM, OPENSSL_ALGO_SHA256);
+
+  $res = Http::withHeaders([                                   <span class="c">// Laravel HTTP client; any client works</span>
+      'Authorization' =&gt; 'Bearer ' . token(), 'X-SH-Key-Id' =&gt; KEY_ID,
+      'X-SH-Timestamp' =&gt; $ts, 'X-SH-Nonce' =&gt; $nonce, 'X-SH-Signature' =&gt; base64_encode($sig),
+    ])-&gt;send($method, BASE_URL . $path . ($qs !== '' ? "?$qs" : ''));
+
+  $check = implode("\n", ['SIMPHUB-RESPONSE-V1', $res-&gt;status(), $method, $path, $nonce, CLIENT_ID,
+    $res-&gt;header('X-SH-Timestamp'), hash('sha256', $res-&gt;body())]);
+  $pem = SIMPHUB_PUBLIC_KEYS[$res-&gt;header('X-SH-Key-Id')] ?? null;
+  if (!$pem || openssl_verify($check, base64_decode($res-&gt;header('X-SH-Signature')), $pem, OPENSSL_ALGO_SHA256) !== 1) {
+    throw new RuntimeException('Untrusted answer from SimpHub');
+  }
+  return [$res-&gt;status(), json_decode($res-&gt;body(), true)];
+}</pre>
+    </div>
+  </details>
+
+  <details>
+    <summary>Node.js 18+</summary>
+    <div>
+<pre>const crypto = require('crypto');
+<span class="c">// encodeURIComponent leaves ! ' ( ) * alone; RFC 3986 encodes them</span>
+const enc = s =&gt; encodeURIComponent(s).replace(/[!'()*]/g, c =&gt; '%' + c.charCodeAt(0).toString(16).toUpperCase());
+const sha256 = data =&gt; crypto.createHash('sha256').update(data).digest('hex');
+
+async function simphub(method, path, query = {}) {
+  const qs = Object.keys(query).sort().map(k =&gt; enc(k) + '=' + enc(String(query[k]))).join('&amp;');
+  const ts = String(Math.floor(Date.now() / 1000));
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const text = ['SIMPHUB-PARTNER-V1', method, path, qs, CLIENT_ID, ts, nonce, '', sha256('')].join('\n');
+  const sig = crypto.sign('sha256', Buffer.from(text), PRIVATE_KEY_PEM).toString('base64'); <span class="c">// DER by default</span>
+
+  const res = await fetch(BASE_URL + path + (qs ? '?' + qs : ''), { method, headers: {
+    Authorization: 'Bearer ' + await token(), 'X-SH-Key-Id': KEY_ID,
+    'X-SH-Timestamp': ts, 'X-SH-Nonce': nonce, 'X-SH-Signature': sig } });
+  const raw = Buffer.from(await res.arrayBuffer());               <span class="c">// raw bytes, before parsing</span>
+
+  const check = ['SIMPHUB-RESPONSE-V1', res.status, method, path, nonce, CLIENT_ID,
+    res.headers.get('x-sh-timestamp'), sha256(raw)].join('\n');
+  const pem = SIMPHUB_PUBLIC_KEYS[res.headers.get('x-sh-key-id')];
+  const ok = pem &amp;&amp; crypto.verify('sha256', Buffer.from(check), pem,
+    Buffer.from(res.headers.get('x-sh-signature') || '', 'base64'));
+  if (!ok) throw new Error('Untrusted answer from SimpHub');
+  return [res.status, JSON.parse(raw.toString('utf8'))];
+}</pre>
+    </div>
+  </details>
+
+  <details>
+    <summary>Python 3</summary>
+    <div>
+<pre><span class="c"># pip install requests cryptography</span>
+import base64, hashlib, secrets, time
+from urllib.parse import quote
+import requests
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+def simphub(method, path, query=None):
+    query = query or {}
+    qs = '&amp;'.join(quote(k, safe='~') + '=' + quote(str(query[k]), safe='~') for k in sorted(query))
+    ts, nonce = str(int(time.time())), secrets.token_hex(16)
+    text = '\n'.join(['SIMPHUB-PARTNER-V1', method, path, qs, CLIENT_ID, ts, nonce, '',
+                      hashlib.sha256(b'').hexdigest()])
+    key = serialization.load_pem_private_key(PRIVATE_KEY_PEM.encode(), password=None)
+    sig = base64.b64encode(key.sign(text.encode(), ec.ECDSA(hashes.SHA256()))).decode()  <span class="c"># DER</span>
+
+    res = requests.request(method, BASE_URL + path + ('?' + qs if qs else ''), headers={
+        'Authorization': 'Bearer ' + token(), 'X-SH-Key-Id': KEY_ID,
+        'X-SH-Timestamp': ts, 'X-SH-Nonce': nonce, 'X-SH-Signature': sig})
+
+    check = '\n'.join(['SIMPHUB-RESPONSE-V1', str(res.status_code), method, path, nonce, CLIENT_ID,
+                       res.headers.get('X-SH-Timestamp', ''), hashlib.sha256(res.content).hexdigest()])
+    pem = SIMPHUB_PUBLIC_KEYS.get(res.headers.get('X-SH-Key-Id'))
+    if not pem:
+        raise RuntimeError('Untrusted answer from SimpHub')
+    pub = serialization.load_pem_public_key(pem.encode())
+    pub.verify(base64.b64decode(res.headers['X-SH-Signature']), check.encode(), ec.ECDSA(hashes.SHA256()))  <span class="c"># raises if wrong</span>
+    return res.status_code, res.json()</pre>
+    </div>
+  </details>
+
+  <details>
+    <summary>Get and cache a token (any language, shown in PHP)</summary>
+    <div>
+<pre>function token(): string {
+  static $cached = null, $until = 0;
+  if ($cached &amp;&amp; time() &lt; $until - 60) return $cached;          <span class="c">// renew a minute early</span>
+  $res = Http::asForm()-&gt;withBasicAuth(CLIENT_ID, CLIENT_SECRET)
+    -&gt;post(BASE_URL . '/api/oauth/token', ['grant_type' =&gt; 'client_credentials'])-&gt;throw()-&gt;json();
+  [$cached, $until] = [$res['access_token'], time() + $res['expires_in']];
+  return $cached;
+}</pre>
+    </div>
+  </details>
+
+  <details>
+    <summary>Read every page of a period</summary>
+    <div>
+<pre>$page = 1; $totalPages = 1; $rows = [];
+while ($page &lt;= $totalPages) {
+  [$status, $body] = simphub('GET', "/api/v1/clients/$clientId/transactions",
+                             ['month' =&gt; '2026-11', 'page' =&gt; $page, 'pageSize' =&gt; 100]);
+  if ($status === 429) {                                      <span class="c">// same page again after the wait</span>
+    sleep(max(1, (int) ($body['error']['details']['retry_after'] ?? 5)));
+    continue;
+  }
+  if ($status !== 200) throw new RuntimeException($body['error']['code']);
+  array_push($rows, ...$body['items']);
+  $summary    = $body['summary'];                             <span class="c">// totals for the whole month</span>
+  $totalPages = $body['totalPages'];
+  $page++;
+}</pre>
+    </div>
+  </details>
+
+  <p class="small">Test vectors: <code>SimpHub-Partner-API-Test-Vectors_v2026.12.18.1.txt</code> has the exact text for one request and one answer with matching public keys. Your text must match byte for byte, and the vector signatures must verify with the vector public keys.</p>
+</section>
+
+<!-- ================================================================== 7 -->
+<section id="rules" aria-labelledby="h-rules">
+  <h2 id="h-rules"><span class="n">7</span>Must-follow rules</h2>
+  <ul class="check">
+    <li>HTTPS only. Plain HTTP is refused.</li>
+    <li>Keep the client secret and your private key on your servers only, in a secret store. If one may have leaked, tell SimpHub at once so it can be revoked.</li>
+    <li>Reuse the token for its hour. At most 30 new tokens a minute per client id; 10 failed token tries in 15 minutes from one address blocks that address for a while.</li>
+    <li>Keep to 60 calls a minute per client id. Over the limit you get 429 with <code>Retry-After</code>: wait that many seconds.</li>
+    <li>More than 30 refused signed calls in a minute (bad signature, old timestamp, reused nonce) also gives 429. Fix the cause before you retry.</li>
+    <li>Keep your server clock in sync (NTP). Requests more than 5 minutes off are refused.</li>
+    <li>Every request gets a new nonce and a fresh timestamp, retries included. A nonce is remembered for 10 minutes.</li>
+    <li>Check SimpHub's signature on every answer before you use it.</li>
+    <li>Read every page: loop while <code>page &lt; totalPages</code>. Use <code>summary</code> for totals instead of adding up pages.</li>
+    <li>Use <code>month</code> or <code>year</code> where you can; they follow the client's time zone for you.</li>
+    <li>Ignore fields you do not know. SimpHub may add fields; it will not rename or remove fields in <code>/v1</code>.</li>
+  </ul>
+</section>
+
+<!-- ================================================================== 8 -->
+<section id="errors" aria-labelledby="h-errors">
+  <h2 id="h-errors"><span class="n">8</span>Errors</h2>
+  <p>Every <code>/api/v1</code> error has this shape, and is signed like any other answer:</p>
+<pre>{"error": {"code": "clock_skew", "message": "X-SH-Timestamp is more than 5 minutes from SimpHub's clock.",
+           "details": {"server_time": 1796310421}},
+ "requestId": "req_01kcq0example0000000000005"}</pre>
+  <p>Act on <code>code</code>; <code>message</code> is for people and may change. (The token call uses the OAuth shape, see <a href="#ep-token">its section</a>.)</p>
+  <table>
+    <thead><tr><th>Status</th><th><code>code</code></th><th>What to do</th></tr></thead>
+    <tbody>
+      <tr><td>400</td><td><code>invalid_request</code></td><td>Fix the request. <code>details.issues</code> lists each bad parameter as <code>{field, problem}</code>. Also used for plain HTTP and for repeated or array query parameters.</td></tr>
+      <tr><td>401</td><td><code>invalid_token</code></td><td>Token missing, expired or revoked: get a new one and sign again.</td></tr>
+      <tr><td>401</td><td><code>signature_invalid</code></td><td>Compare your text with step 2 and the test vectors (query sorted? path with <code>/api</code>? no trailing line feed?). <code>details.missing_headers</code> names any missing <code>X-SH-*</code> header.</td></tr>
+      <tr><td>401</td><td><code>clock_skew</code></td><td>Your clock is more than 5 minutes off. <code>details.server_time</code> is SimpHub's Unix time.</td></tr>
+      <tr><td>401</td><td><code>key_unknown</code></td><td><code>X-SH-Key-Id</code> is not an active key of your client id. Check the key id, or ask SimpHub to register your public key.</td></tr>
+      <tr><td>401</td><td><code>nonce_reused</code></td><td>Sign again with a new nonce.</td></tr>
+      <tr><td>403</td><td><code>ip_not_allowed</code></td><td>Your server's address is not on your allowlist. Ask SimpHub to add it.</td></tr>
+      <tr><td>403</td><td><code>insufficient_scope</code></td><td>The call needs <code>details.required_scope</code>. Get a token without narrowing <code>scope</code>, or ask SimpHub.</td></tr>
+      <tr><td>404</td><td><code>client_not_found</code></td><td>No such client, or not granted to you.</td></tr>
+      <tr><td>404</td><td><code>not_found</code></td><td>No such endpoint. Check the path starts with <code>/api/v1</code>.</td></tr>
+      <tr><td>422</td><td><code>invalid_period</code></td><td>Send exactly one of <code>from</code>+<code>to</code>, <code>month</code>, <code>year</code>, as real dates; at most 366 days.</td></tr>
+      <tr><td>429</td><td><code>rate_limited</code></td><td>Wait <code>Retry-After</code> seconds (also in <code>details.retry_after</code>).</td></tr>
+      <tr><td>500</td><td><code>internal_error</code></td><td>Retry later with backoff; send SimpHub the <code>requestId</code> if it persists.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ================================================================== 9 -->
+<section id="help" aria-labelledby="h-help">
+  <h2 id="h-help"><span class="n">9</span>Help</h2>
+  <ul>
+    <li>Contact your SimpHub contact with the <code>requestId</code>, the time, the endpoint and the error code. Never send your secret, private key or token.</li>
+    <li>SimpHub keeps a usage log of every call (time, endpoint, status, error code, duration, address), never the bodies, so it can find your request by its <code>requestId</code>.</li>
+    <li>Going-live checklist: your own key pair registered; production client id and secret in your secret store; server IPs sent; answer signatures checked; paging and 429 handled.</li>
+  </ul>
+</section>
+
+</main>
+<footer>SimpHub Partner API &middot; developer guide v2026.12.23.1 &middot; Confidential: share only with the people building your integration.</footer>
+</body>
+</html>
