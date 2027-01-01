@@ -69,6 +69,82 @@
     </form>
 </div>
 
+<div class="cc-card">
+    <div class="cc-card-title">Card auto-pay (FluidPay)</div>
+    <div class="cc-card-desc">
+        When on, new subscribers are emailed a <strong>card setup link</strong> instead of a payment link. On that page they read your
+        Terms and Conditions (if attached below), tick <em>I Agree</em>, and enter their card. The card is saved securely in FluidPay and
+        checked with a $1.00 authorization that is released right away; nothing else is charged then. FluidPay charges the card on the
+        billing day every month from the next one (amount plus your card fee, as on the payment page) and SimpHub records each payment.
+        If a monthly charge is declined, the customer is emailed that month's payment link. Needs a FluidPay card payment option for this client.
+    </div>
+    <div class="cc-card-desc">
+        When off (the default), each subscriber is emailed a payment link every month and pays with it. Turning it off later does not stop
+        customers already on auto-pay; customers who had not set up their card yet are emailed this month's payment link instead.
+    </div>
+
+    @foreach (['fluidpay_webhook_secret', 'subscription_terms', 'subscription_setup'] as $field)
+        @error($field)
+            <div class="cc-notice error" role="alert" style="margin-bottom:12px;">{{ $message }}</div>
+        @enderror
+    @endforeach
+
+    <form method="POST" action="{{ route('inbound.clients.subscription-autopay', $client->pms_client_id) }}" style="display:grid;gap:12px;">
+        @csrf
+        <label style="display:flex;gap:8px;align-items:center;font-size:13px;font-weight:600;color:#374151;">
+            <input type="hidden" name="subscription_autopay_enabled" value="0">
+            <input type="checkbox" name="subscription_autopay_enabled" value="1" @checked($client->subscription_autopay_enabled)>
+            Save the card and charge it monthly (FluidPay)
+        </label>
+
+        <div>
+            <label for="sub-webhook-secret" style="display:block;font-size:12px;font-weight:600;color:#374151;margin-bottom:4px;">FluidPay webhook signing secret</label>
+            <input id="sub-webhook-secret" type="password" name="fluidpay_webhook_secret" autocomplete="off"
+                   placeholder="{{ $client->fluidpay_webhook_secret ? 'Saved — leave blank to keep' : 'Paste the secret from FluidPay' }}"
+                   style="padding:8px 10px;border:1px solid #d1d5db;border-radius:6px;font:inherit;font-size:13px;width:100%;max-width:420px;">
+            <div class="sub-muted" style="margin-top:6px;">
+                In FluidPay, add a webhook for <strong>transaction</strong> events to
+                <code>{{ url('/api/v1/inbound/webhooks/fluidpay') }}</code> and paste its signing secret here.
+                Payments are also checked every hour, so a missed webhook only delays them.
+            </div>
+            @if ($client->fluidpay_webhook_secret)
+                <label style="display:flex;gap:6px;align-items:center;font-size:12px;color:#6b7280;margin-top:6px;">
+                    <input type="checkbox" name="clear_webhook_secret" value="1"> Remove the saved secret
+                </label>
+            @endif
+        </div>
+
+        <div><button type="submit" class="button primary" style="font-size:13px;">Save</button></div>
+    </form>
+
+    <div style="border-top:1px solid #e5e7eb;margin-top:16px;padding-top:16px;">
+        <div style="font-size:13px;font-weight:600;color:#374151;margin-bottom:4px;">Terms and Conditions document</div>
+        <div class="sub-muted" style="margin-bottom:8px;">
+            Optional. When attached, the card setup page links to it and the customer must agree to it before adding their card.
+            Each subscription keeps the name and fingerprint of the version its customer agreed to.
+        </div>
+        @if ($client->subscription_terms_name)
+            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-size:13px;">
+                <a href="{{ route('inbound.clients.subscription-terms.view', $client->pms_client_id) }}" target="_blank" rel="noopener">{{ $client->subscription_terms_name }}</a>
+                <span class="sub-muted">uploaded {{ $client->subscription_terms_uploaded_at?->format('M j, Y') }}</span>
+                <form method="POST" action="{{ route('inbound.clients.subscription-terms.remove', $client->pms_client_id) }}"
+                      onsubmit="return confirm('Remove the Terms and Conditions document? New card setup pages will show only the payment authorization.');">
+                    @csrf
+                    <button type="submit" class="sub-toggle">Remove</button>
+                </form>
+            </div>
+        @endif
+        <form method="POST" action="{{ route('inbound.clients.subscription-terms.upload', $client->pms_client_id) }}" enctype="multipart/form-data" class="sub-filters" style="margin-bottom:0;">
+            @csrf
+            <div>
+                <label for="sub-terms-file">{{ $client->subscription_terms_name ? 'Replace with' : 'Attach' }} (PDF or Word, up to 10 MB)</label>
+                <input id="sub-terms-file" type="file" name="subscription_terms" accept=".pdf,.doc,.docx" required>
+            </div>
+            <button type="submit" class="button primary" style="font-size:13px;">Upload</button>
+        </form>
+    </div>
+</div>
+
 <div class="sub-stats" role="list">
     <div class="sub-stat" role="listitem"><div class="sub-stat-label">Active</div><div class="sub-stat-value">{{ $subscriptionSummary['active'] }}</div></div>
     <div class="sub-stat" role="listitem"><div class="sub-stat-label">Awaiting first payment</div><div class="sub-stat-value">{{ $subscriptionSummary['pending_payment'] }}</div></div>
@@ -117,7 +193,7 @@
                         <th scope="col">Status</th>
                         <th scope="col">Paid</th>
                         <th scope="col">Unpaid</th>
-                        <th scope="col">Next link</th>
+                        <th scope="col">Next link / charge</th>
                         <th scope="col"><span class="sr-only" style="position:absolute;left:-9999px;">History</span></th>
                     </tr>
                 </thead>
@@ -140,9 +216,25 @@
                             <td><code>{{ $subscription->reference_id }}</code></td>
                             <td>{{ $money($subscription->amount_cents) }}</td>
                             <td>
-                                <span class="sub-badge {{ $subscription->status }}">{{ $statusLabels[$subscription->status] ?? $subscription->status }}</span>
+                                <span class="sub-badge {{ $subscription->status }}">{{ $subscription->isAwaitingCardSetup() ? 'Awaiting card setup' : ($statusLabels[$subscription->status] ?? $subscription->status) }}</span>
                                 @if ($subscription->isCancelled() && $subscription->effective_date)
                                     <div class="sub-muted" style="margin-top:4px;">Ends {{ $subscription->effective_date->format('M j, Y') }}</div>
+                                @endif
+                                @if ($subscription->isAutopayActive())
+                                    <div class="sub-muted" style="margin-top:4px;">Auto-pay: {{ $subscription->cardLabel() ?? 'card on file' }}
+                                        @if ($subscription->autopay_amount_cents) · {{ $money($subscription->autopay_amount_cents) }}/mo @endif</div>
+                                    @if ($subscription->terms_agreed_at)
+                                        <div class="sub-muted" title="{{ $subscription->terms_document_name ? 'Agreed to: '.$subscription->terms_document_name : 'Agreed to the payment authorization' }}">
+                                            Agreed {{ $subscription->terms_agreed_at->format('M j, Y') }}{{ $subscription->terms_document_name ? ' (T&C)' : '' }}
+                                        </div>
+                                    @endif
+                                @elseif ($subscription->isAwaitingCardSetup())
+                                    <div class="sub-muted" style="margin-top:4px;color:#92400e;">Card setup link sent {{ $subscription->setup_sent_at?->format('M j, Y') ?? '' }} — not completed</div>
+                                @elseif ($subscription->autopay_status === 'failed')
+                                    <div class="sub-muted" style="margin-top:4px;color:#92400e;">Auto-pay stopped — monthly links resumed</div>
+                                @endif
+                                @if ($subscription->autopay_last_error && ! $subscription->isCancelled())
+                                    <div class="sub-muted" style="margin-top:4px;color:#b91c1c;" title="{{ $subscription->autopay_last_error }}">Auto-pay issue: {{ \Illuminate\Support\Str::limit($subscription->autopay_last_error, 80) }}</div>
                                 @endif
                             </td>
                             <td>{{ $paidCount }}</td>
@@ -152,10 +244,29 @@
                                     <div class="sub-muted">{{ $money($unpaid->sum('amount_cents')) }}</div>
                                 @endif
                             </td>
-                            <td>{{ $subscription->next_billing_on?->format('M j, Y') ?? '—' }}</td>
                             <td>
+                                {{ $subscription->next_billing_on?->format('M j, Y') ?? '—' }}
+                                @if ($subscription->isAutopayActive() && $subscription->next_billing_on)
+                                    <div class="sub-muted">card charge</div>
+                                @endif
+                            </td>
+                            <td style="white-space:nowrap;">
                                 <button type="button" class="sub-toggle" aria-expanded="false" aria-controls="{{ $rowId }}"
                                         onclick="toggleSubHistory(this)">History</button>
+                                @if ($client->subscription_autopay_enabled && ! $subscription->isCancelled() && ! $subscription->isAutopayActive())
+                                    <div style="display:flex;gap:6px;margin-top:6px;">
+                                        <form method="POST" action="{{ route('inbound.clients.subscription-setup-link', [$client->pms_client_id, $subscription->id]) }}"
+                                              onsubmit="return confirm('Email this customer a card setup link?');">
+                                            @csrf
+                                            <button type="submit" class="sub-toggle">{{ $subscription->setup_token ? 'Resend setup link' : 'Send setup link' }}</button>
+                                        </form>
+                                        @if ($subscription->isAwaitingCardSetup())
+                                            <button type="button" class="sub-toggle" data-url="{{ route('subscription.setup.show', $subscription->setup_token) }}"
+                                                    aria-label="Copy card setup link for {{ $subscription->customer_email }}"
+                                                    onclick="copySubLink(this)">Copy link</button>
+                                        @endif
+                                    </div>
+                                @endif
                             </td>
                         </tr>
                         <tr class="sub-history" id="{{ $rowId }}" hidden>

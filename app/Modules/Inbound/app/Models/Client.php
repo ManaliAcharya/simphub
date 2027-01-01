@@ -24,7 +24,7 @@ class Client extends Model
 
     protected $guarded = [];
 
-    protected $hidden = ['gateway_credentials', 'trust_gateway_credentials', 'subscription_api_key_hash'];
+    protected $hidden = ['gateway_credentials', 'trust_gateway_credentials', 'subscription_api_key_hash', 'fluidpay_webhook_secret'];
 
     protected function casts(): array
     {
@@ -37,6 +37,10 @@ class Client extends Model
             'gateway_credentials'      => 'encrypted:array',
             // IOLTA (trust) MID per gateway — same shape as gateway_credentials, see gatewayCredentialsFor().
             'trust_gateway_credentials' => 'encrypted:array',
+            // FluidPay card auto-pay for Zoho CRM subscriptions (see SubscriptionAutopayService).
+            'subscription_autopay_enabled' => 'boolean',
+            'fluidpay_webhook_secret'      => 'encrypted',
+            'subscription_terms_uploaded_at' => 'datetime',
             'gateway_display_names'    => 'array',
             'allowed_terminals'        => 'array',
             'fee_surcharge_enabled'       => 'boolean',

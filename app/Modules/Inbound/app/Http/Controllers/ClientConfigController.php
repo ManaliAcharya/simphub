@@ -399,6 +399,158 @@ class ClientConfigController extends Controller
             : 'Billing day saved.');
     }
 
+    /**
+     * FluidPay card auto-pay for this client's Zoho CRM subscriptions: on/off, and the
+     * signing secret of the FluidPay webhook (blank keeps the saved one).
+     * Turning it off affects new first payments only; running auto-pay keeps charging.
+     */
+    public function updateSubscriptionAutopay(Request $request, string $pmsClientId): RedirectResponse
+    {
+        $client = Client::query()->where('pms_client_id', $pmsClientId)->firstOrFail();
+
+        abort_unless($client->client_pms === 'ZOHOCRM', 422, 'Card auto-pay is only available for Zoho CRM clients.');
+
+        $validated = $request->validate([
+            'subscription_autopay_enabled' => ['nullable', 'boolean'],
+            'fluidpay_webhook_secret'      => ['nullable', 'string', 'max:500'],
+            'clear_webhook_secret'         => ['nullable', 'boolean'],
+        ]);
+
+        $enabled = (bool) ($validated['subscription_autopay_enabled'] ?? false);
+        $updates = ['subscription_autopay_enabled' => $enabled];
+
+        if (! empty($validated['clear_webhook_secret'])) {
+            $updates['fluidpay_webhook_secret'] = null;
+        } elseif (trim((string) ($validated['fluidpay_webhook_secret'] ?? '')) !== '') {
+            $updates['fluidpay_webhook_secret'] = trim((string) $validated['fluidpay_webhook_secret']);
+        }
+
+        $wasEnabled = (bool) $client->subscription_autopay_enabled;
+
+        $client->forceFill($updates)->save();
+
+        // Switched off: customers who had not set up their card yet go back to monthly payment links.
+        $moved = ($wasEnabled && ! $enabled)
+            ? app(SubscriptionService::class)->moveAwaitingSetupToPaymentLinks($client)
+            : 0;
+
+        AuditLogger::log('SUBSCRIPTION_AUTOPAY_SETTINGS_UPDATED', 'client', (string) $client->id, [
+            'pms_client_id'         => $pmsClientId,
+            'autopay_enabled'       => $enabled,
+            'webhook_secret_set'    => (string) $client->fluidpay_webhook_secret !== '',
+            'moved_to_payment_links' => $moved,
+        ]);
+
+        $message = $enabled
+            ? 'Card auto-pay is on. New subscribers are emailed a card setup link ($1.00 check) and charged automatically each month. Existing subscribers keep getting monthly payment links unless you send them a card setup link.'
+            : 'Card auto-pay is off. New subscribers get a payment link by email each month. Customers already on auto-pay keep being charged until they cancel.';
+
+        if ($moved > 0) {
+            $message .= ' '.$moved.' '.($moved === 1 ? 'customer who had' : 'customers who had').' not set up a card yet '.($moved === 1 ? 'was' : 'were').' emailed this month\'s payment link instead.';
+        }
+
+        return redirect()->route('inbound.zohocrm.page', [
+            'pms_client_id' => $pmsClientId,
+            'tab'           => 'subscriptions',
+        ])->with('subscription_settings_success', $message);
+    }
+
+    /**
+     * The client's Terms and Conditions document for the card setup page (PDF or Word,
+     * up to 10 MB). Replaces the previous one; customers who already agreed keep the
+     * name and SHA-256 of the version they saw on their subscription.
+     */
+    public function uploadSubscriptionTerms(Request $request, string $pmsClientId): RedirectResponse
+    {
+        $client = Client::query()->where('pms_client_id', $pmsClientId)->firstOrFail();
+
+        abort_unless($client->client_pms === 'ZOHOCRM', 422, 'Terms and Conditions are only used by Zoho CRM subscriptions.');
+
+        $request->validate([
+            'subscription_terms' => ['required', 'file', 'mimes:pdf,doc,docx', 'max:10240'],
+        ], [
+            'subscription_terms.mimes' => 'Upload the Terms and Conditions as a PDF or Word document.',
+            'subscription_terms.max'   => 'The Terms and Conditions document must be 10 MB or smaller.',
+        ]);
+
+        $file     = $request->file('subscription_terms');
+        $name     = Str::limit(preg_replace('/[^\w.\- ()]+/u', '_', $file->getClientOriginalName()) ?: 'terms.pdf', 150, '');
+        $path     = $file->storeAs('subscription-terms/'.$client->id, Str::uuid().'.'.strtolower($file->getClientOriginalExtension()), 'local');
+        $previous = (string) $client->subscription_terms_path;
+
+        $client->forceFill([
+            'subscription_terms_path'        => $path,
+            'subscription_terms_name'        => $name,
+            'subscription_terms_uploaded_at' => now(),
+        ])->save();
+
+        if ($previous !== '' && $previous !== $path) {
+            Storage::disk('local')->delete($previous);
+        }
+
+        AuditLogger::log('SUBSCRIPTION_TERMS_UPLOADED', 'client', (string) $client->id, [
+            'pms_client_id' => $pmsClientId,
+            'name'          => $name,
+            'sha256'        => hash('sha256', (string) Storage::disk('local')->get($path)),
+        ]);
+
+        return redirect()->route('inbound.zohocrm.page', ['pms_client_id' => $pmsClientId, 'tab' => 'subscriptions'])
+            ->with('subscription_settings_success', 'Terms and Conditions saved. New card setup pages show this document.');
+    }
+
+    public function viewSubscriptionTerms(string $pmsClientId): \Symfony\Component\HttpFoundation\Response
+    {
+        $client   = Client::query()->where('pms_client_id', $pmsClientId)->firstOrFail();
+        $document = app(\Modules\Inbound\Services\SubscriptionAutopayService::class)->termsDocument($client);
+
+        abort_unless($document, 404);
+
+        return Storage::disk('local')->response($document['path'], $document['name']);
+    }
+
+    public function removeSubscriptionTerms(string $pmsClientId): RedirectResponse
+    {
+        $client = Client::query()->where('pms_client_id', $pmsClientId)->firstOrFail();
+
+        if ($client->subscription_terms_path) {
+            Storage::disk('local')->delete($client->subscription_terms_path);
+        }
+
+        $client->forceFill([
+            'subscription_terms_path'        => null,
+            'subscription_terms_name'        => null,
+            'subscription_terms_uploaded_at' => null,
+        ])->save();
+
+        AuditLogger::log('SUBSCRIPTION_TERMS_REMOVED', 'client', (string) $client->id, ['pms_client_id' => $pmsClientId]);
+
+        return redirect()->route('inbound.zohocrm.page', ['pms_client_id' => $pmsClientId, 'tab' => 'subscriptions'])
+            ->with('subscription_settings_success', 'Terms and Conditions removed. Card setup pages show only the payment authorization.');
+    }
+
+    /** Emails (or re-emails) a customer their card setup link. */
+    public function sendSubscriptionSetupLink(string $pmsClientId, int $subscription): RedirectResponse
+    {
+        $client = Client::query()->where('pms_client_id', $pmsClientId)->firstOrFail();
+        $record = \Modules\Inbound\Models\Subscription::query()
+            ->where('pms_client_id', $client->pms_client_id)
+            ->findOrFail($subscription);
+
+        $redirect = redirect()->route('inbound.zohocrm.page', ['pms_client_id' => $pmsClientId, 'tab' => 'subscriptions']);
+
+        if (! $client->subscription_autopay_enabled) {
+            return $redirect->withErrors(['subscription_setup' => 'Turn on card auto-pay before sending card setup links.']);
+        }
+
+        try {
+            app(\Modules\Inbound\Services\SubscriptionAutopayService::class)->sendSetupLink($record);
+        } catch (\Modules\Inbound\Exceptions\SubscriptionException $e) {
+            return $redirect->withErrors(['subscription_setup' => $e->getMessage()]);
+        }
+
+        return $redirect->with('subscription_settings_success', "Card setup link sent to {$record->customer_email}.");
+    }
+
     public function updateGatewayCredentials(Request $request, string $pmsClientId): RedirectResponse
     {
         $client = Client::query()->where('pms_client_id', $pmsClientId)->firstOrFail();

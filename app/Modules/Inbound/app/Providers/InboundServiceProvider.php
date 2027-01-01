@@ -119,6 +119,11 @@ class InboundServiceProvider extends ModuleServiceProvider
             $schedule->command('subscriptions:bill')->dailyAt('06:00')
                 ->withoutOverlapping()
                 ->onOneServer();
+
+            // FluidPay card auto-pay: backstop for the webhook (records charges and declines).
+            $schedule->command('subscriptions:fluidpay-sync')->hourlyAt(20)
+                ->withoutOverlapping()
+                ->onOneServer();
         });
     }
 }
