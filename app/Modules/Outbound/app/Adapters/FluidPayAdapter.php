@@ -505,7 +505,8 @@ class FluidPayAdapter implements GatewayAdapterInterface
         return ['data' => $data, 'total_count' => $total];
     }
 
-    private function resolveCredentials(array $midCredentials): array
+    /** @return array{api_key: string, base_url: string, is_production: bool, source: string} */
+    public function resolveCredentials(array $midCredentials): array
     {
         $isProduction = ($midCredentials['environment'] ?? 'sandbox') === 'production';
 

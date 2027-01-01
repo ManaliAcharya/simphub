@@ -22,6 +22,8 @@ class DispatchSubscriptionBilling extends Command
             ->open()
             ->whereNotNull('next_billing_on')
             ->whereDate('next_billing_on', '<=', today())
+            // Card auto-pay: FluidPay charges these itself (subscriptions:fluidpay-sync records it).
+            ->where(fn ($q) => $q->whereNull('autopay_status')->orWhere('autopay_status', '!=', Subscription::AUTOPAY_ACTIVE))
             ->chunkById(200, function ($subscriptions) use (&$dispatched): void {
                 foreach ($subscriptions as $subscription) {
                     BillSubscriptionJob::dispatch($subscription->id);

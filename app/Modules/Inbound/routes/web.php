@@ -17,6 +17,7 @@ use Modules\Inbound\Http\Controllers\PmsFeatureSettingsController;
 use Modules\Inbound\Http\Controllers\PmsIntegrationController;
 use Modules\Inbound\Http\Controllers\QuickBooksAuthController;
 use Modules\Inbound\Http\Controllers\CustomPmsController;
+use Modules\Inbound\Http\Controllers\SubscriptionSetupController;
 use Modules\Inbound\Http\Controllers\TerminalClientController;
 use Modules\Inbound\Http\Controllers\TerminalHubController;
 
@@ -108,6 +109,12 @@ Route::middleware('web')->group(function (): void {
             Route::post('/{pms_client_id}/webhook-url', [ClientConfigController::class, 'updateWebhookUrl'])->name('update-webhook-url');
             Route::post('/{pms_client_id}/subscription-api-key', [ClientConfigController::class, 'generateSubscriptionApiKey'])->name('subscription-api-key');
             Route::post('/{pms_client_id}/subscription-billing-day', [ClientConfigController::class, 'updateSubscriptionBillingDay'])->name('subscription-billing-day');
+            Route::post('/{pms_client_id}/subscription-autopay', [ClientConfigController::class, 'updateSubscriptionAutopay'])->name('subscription-autopay');
+            Route::post('/{pms_client_id}/subscription-terms', [ClientConfigController::class, 'uploadSubscriptionTerms'])->name('subscription-terms.upload');
+            Route::get('/{pms_client_id}/subscription-terms', [ClientConfigController::class, 'viewSubscriptionTerms'])->name('subscription-terms.view');
+            Route::post('/{pms_client_id}/subscription-terms/remove', [ClientConfigController::class, 'removeSubscriptionTerms'])->name('subscription-terms.remove');
+            Route::post('/{pms_client_id}/subscriptions/{subscription}/setup-link', [ClientConfigController::class, 'sendSubscriptionSetupLink'])
+                ->whereNumber('subscription')->middleware('throttle:20,1')->name('subscription-setup-link');
             Route::post('/{pms_client_id}/fees', [ClientConfigController::class, 'updateFees'])->name('update-fees');
             Route::post('/{pms_client_id}/qb-settings', [ClientConfigController::class, 'updateQbSettings'])->name('update-qb-settings');
             Route::post('/{pms_client_id}/reminder-settings', [ClientConfigController::class, 'updateReminderSettings'])->name('update-reminder-settings');
@@ -321,5 +328,12 @@ Route::middleware('web')->group(function (): void {
     Route::prefix('inbound/clio')->name('inbound.clio.')->middleware(['merchant.auth', 'no-cache'])->group(function (): void {
 
         Route::post('/disconnect', [ClioAuthController::class, 'disconnect'])->name('disconnect');
+    });
+
+    // Public card setup page for Zoho CRM subscriptions on card auto-pay (the emailed link).
+    Route::prefix('subscription-setup')->name('subscription.setup.')->middleware(['no-cache', 'throttle:60,1'])->group(function (): void {
+        Route::get('/{token}', [SubscriptionSetupController::class, 'show'])->name('show');
+        Route::get('/{token}/terms', [SubscriptionSetupController::class, 'terms'])->name('terms');
+        Route::post('/{token}', [SubscriptionSetupController::class, 'store'])->middleware('throttle:10,1')->name('store');
     });
 });

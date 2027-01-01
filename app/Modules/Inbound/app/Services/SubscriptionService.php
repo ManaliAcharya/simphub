@@ -47,9 +47,10 @@ class SubscriptionService
                 throw new SubscriptionException('Customer already has an active subscription.', 409);
             }
 
-            $today = CarbonImmutable::today();
+            $today   = CarbonImmutable::today();
+            $autopay = $this->autopay()->enabledFor($client);
 
-            [$subscription, $invoice, $session] = DB::transaction(function () use ($client, $data, $email, $uniqueId, $today) {
+            [$subscription, $invoice, $session] = DB::transaction(function () use ($client, $data, $email, $uniqueId, $today, $autopay) {
                 $subscription = Subscription::query()->create([
                     'pms_client_id'      => $client->pms_client_id,
                     'customer_email'     => $email,
@@ -65,23 +66,37 @@ class SubscriptionService
                     'reference_id' => sprintf('SH-SUB-%06d', $subscription->id),
                 ])->save();
 
-                [$invoice, $session] = $this->createPeriodInvoice($subscription, $today->startOfMonth());
+                // Card auto-pay: no invoice yet. The customer sets up their card first and
+                // FluidPay charges from the next billing day (each charge becomes that month's invoice).
+                [$invoice, $session] = $autopay
+                    ? [null, null]
+                    : $this->createPeriodInvoice($subscription, $today->startOfMonth());
 
                 AuditLogger::log('SUBSCRIPTION_CREATED', 'subscription', (string) $subscription->id, [
                     'pms_client_id' => $client->pms_client_id,
                     'reference_id'  => $subscription->reference_id,
                     'amount_cents'  => $subscription->amount_cents,
-                    'invoice_id'    => $invoice->id,
+                    'invoice_id'    => $invoice?->id,
+                    'card_autopay'  => $autopay,
                 ]);
 
                 return [$subscription->fresh(), $invoice, $session];
             });
+
+            if ($autopay) {
+                return [
+                    'subscription' => $subscription,
+                    'payment_url'  => $this->autopay()->sendSetupLink($subscription),
+                    'link_type'    => 'card_setup',
+                ];
+            }
 
             $this->sendLink($invoice, $session, $subscription);
 
             return [
                 'subscription' => $subscription,
                 'payment_url'  => $this->paymentLinks->urlForSession($session),
+                'link_type'    => 'payment',
             ];
         });
     }
@@ -89,6 +104,12 @@ class SubscriptionService
     public function unsubscribe(Client $client, array $data): Subscription
     {
         $subscription = $this->resolveOpen($client, $data, 'Subscription is already cancelled.');
+
+        // Card auto-pay: FluidPay must stop charging first. If it can't be reached, nothing
+        // changes here and the CRM gets an error to retry — never "cancelled" while it charges.
+        if ($subscription->isAutopayActive()) {
+            $this->autopay()->cancel($subscription);
+        }
 
         $subscription->forceFill([
             'status'          => Subscription::STATUS_CANCELLED,
@@ -120,6 +141,12 @@ class SubscriptionService
         $newCents      = (int) round(((float) $data['subscription_amount']) * 100);
 
         if ($newCents !== $previousCents) {
+            // Card auto-pay: FluidPay's monthly amount (plus card fee) changes first; if that
+            // fails the amount stays as it was and the CRM gets an error to retry.
+            if ($subscription->isAutopayActive()) {
+                $this->autopay()->changeAmount($subscription, $newCents);
+            }
+
             $subscription->forceFill(['amount_cents' => $newCents])->save();
 
             AuditLogger::log('SUBSCRIPTION_AMOUNT_UPDATED', 'subscription', (string) $subscription->id, [
@@ -161,6 +188,12 @@ class SubscriptionService
                         $subscription->forceFill(['next_billing_on' => $next->toDateString()])->save();
                         $moved++;
                     }
+
+                    // Card auto-pay: FluidPay charges on the new day too. A failure is kept on
+                    // the subscription (autopay_last_error) and retried by the hourly sync.
+                    if ($subscription->isAutopayActive()) {
+                        $this->autopay()->pushSchedule($subscription->fresh(), quiet: true);
+                    }
                 }
             });
 
@@ -198,6 +231,11 @@ class SubscriptionService
                 return [null, null];
             }
 
+            // FluidPay charges the saved card; SubscriptionAutopayService records each month.
+            if ($locked->isAutopayActive()) {
+                return [null, null];
+            }
+
             return $this->createPeriodInvoice($locked, $periodStart);
         });
 
@@ -229,6 +267,77 @@ class SubscriptionService
                 'invoice_id' => $invoice->id,
             ]);
         }
+    }
+
+    /**
+     * The invoice and payment session for one billing period, created if missing
+     * (card auto-pay records each FluidPay charge against it).
+     *
+     * @return array{0: Invoice, 1: PaymentSession}
+     */
+    public function invoiceForPeriod(Subscription $subscription, CarbonImmutable $periodStart): array
+    {
+        return $this->createPeriodInvoice($subscription, $periodStart->startOfMonth());
+    }
+
+    /**
+     * Card auto-pay was switched off for the client: customers who had not finished
+     * card setup go back to the payment link flow. Their setup link stops working and
+     * they are emailed this month's payment link (later months follow as usual).
+     * Customers already on auto-pay are untouched and keep being charged by FluidPay.
+     *
+     * @return int how many subscriptions were moved
+     */
+    public function moveAwaitingSetupToPaymentLinks(Client $client): int
+    {
+        $ids = Subscription::query()
+            ->where('pms_client_id', $client->pms_client_id)
+            ->where('status', '!=', Subscription::STATUS_CANCELLED)
+            ->whereNotNull('setup_token')
+            ->whereNull('setup_completed_at')
+            ->where(fn ($q) => $q->whereNull('autopay_status')->orWhere('autopay_status', '!=', Subscription::AUTOPAY_ACTIVE))
+            ->pluck('id');
+
+        $moved = 0;
+
+        foreach ($ids as $id) {
+            // Same lock as card setup, so a customer submitting their card right now either
+            // finishes first (and is skipped here) or finds the link closed.
+            [$invoice, $session, $subscription] = Cache::lock('subscription-autopay:'.$id, 120)->block(30, function () use ($id) {
+                return DB::transaction(function () use ($id) {
+                    $locked = Subscription::query()->whereKey($id)->lockForUpdate()->first();
+
+                    if (! $locked || $locked->isCancelled() || $locked->setup_completed_at || $locked->isAutopayActive() || ! $locked->setup_token) {
+                        return [null, null, null];
+                    }
+
+                    $locked->forceFill(['setup_token' => null])->save();
+
+                    [$invoice, $session] = $this->createPeriodInvoice($locked, CarbonImmutable::today()->startOfMonth());
+
+                    AuditLogger::log('SUBSCRIPTION_MOVED_TO_PAYMENT_LINKS', 'subscription', (string) $locked->id, [
+                        'pms_client_id' => $locked->pms_client_id,
+                        'invoice_id'    => $invoice->id,
+                        'reason'        => 'card auto-pay switched off before card setup',
+                    ]);
+
+                    return [$invoice, $session, $locked];
+                });
+            });
+
+            if ($invoice && $session) {
+                $this->sendLink($invoice, $session, $subscription->fresh());
+                $moved++;
+            }
+        }
+
+        return $moved;
+    }
+
+    /** Emails a period's payment link once (e.g. after a declined auto-pay charge). */
+    public function sendPeriodLink(Invoice $invoice, PaymentSession $session, Subscription $subscription): void
+    {
+        $this->sendLink($invoice, $session, $subscription);
     }
 
     /**
@@ -285,6 +394,12 @@ class SubscriptionService
         ])->save();
 
         return [$invoice, $session];
+    }
+
+    /** Resolved lazily: SubscriptionAutopayService also uses this service. */
+    private function autopay(): SubscriptionAutopayService
+    {
+        return app(SubscriptionAutopayService::class);
     }
 
     private function billingDayFor(string $pmsClientId): int

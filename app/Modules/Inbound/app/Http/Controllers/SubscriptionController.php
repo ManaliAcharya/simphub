@@ -54,6 +54,9 @@ class SubscriptionController extends Controller
                     'billing_cycle'       => $result['subscription']->billing_cycle,
                     'status'              => $result['subscription']->status,
                     'payment_link'        => $result['payment_url'],
+                    // "card_setup" when the client uses card auto-pay: payment_link is then the
+                    // page where the customer agrees to the terms and saves their card.
+                    'link_type'           => $result['link_type'] ?? 'payment',
                     'created_at'          => $result['subscription']->created_at?->toIso8601ZuluString(),
                 ],
             ], 201);

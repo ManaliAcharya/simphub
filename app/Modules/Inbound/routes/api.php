@@ -5,6 +5,7 @@ use Modules\Inbound\Http\Controllers\CrmInvoiceController;
 use Modules\Inbound\Http\Controllers\CrmRefundController;
 use Modules\Inbound\Http\Controllers\CrmTransactionController;
 use Modules\Inbound\Http\Controllers\EmailConfigController;
+use Modules\Inbound\Http\Controllers\FluidPayWebhookController;
 use Modules\Inbound\Http\Controllers\InvoiceIngestionController;
 use Modules\Inbound\Http\Controllers\MindbodyWebhookController;
 use Modules\Inbound\Http\Controllers\SubscriptionController;
@@ -19,6 +20,11 @@ use Modules\Inbound\Services\PartnerApi\PartnerApiScopes;
 use Modules\Inbound\Http\Middleware\SubscriptionApiAuth;
 
 Route::prefix('v1/inbound')->name('inbound.')->group(function () {
+    // FluidPay subscription card auto-pay events; signature checked in the controller.
+    // Registered before {source} so it is not taken for a PMS webhook.
+    Route::post('/webhooks/fluidpay', FluidPayWebhookController::class)
+        ->middleware('throttle:300,1')
+        ->name('webhooks.fluidpay');
     Route::post('/webhooks/{source}', WebhookController::class)->name('webhooks.receive');
     Route::post('/webhooks/mindbody/{siteId}', MindbodyWebhookController::class)->name('webhooks.mindbody');
     Route::post('/invoices/{source}', [InvoiceIngestionController::class, 'store'])->name('invoices.store');

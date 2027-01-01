@@ -39,6 +39,15 @@
             Billing is always monthly; there is no billing cycle to send. A new link is sent each month even if an earlier month is still unpaid.
             A customer can have one open subscription at a time; after cancelling, they can subscribe again.
         </div>
+        <div class="info-box">
+            <strong>With card auto-pay turned on</strong> (Subscriptions tab), step 2 is different: the customer is emailed a
+            <strong>card setup link</strong> instead of a payment link, and <code>payment_link</code> is that setup page
+            (<code>link_type</code> is <code>card_setup</code>). There the customer agrees to your Terms and Conditions and adds their card,
+            which is checked with a $1.00 authorization that is released right away. Status becomes <code>active</code> once the card is set up,
+            and the card is charged automatically on each billing day from the next one; no monthly links are sent.
+            <code>/update-amount</code> and <code>/unsubscribe</code> also update the card schedule; if the payment processor can't be reached
+            they return <code>502</code> and nothing changes, so retry.
+        </div>
     </div>
 
     {{-- Endpoints --}}
@@ -93,6 +102,7 @@ Content-Type: application/json
     "billing_cycle": "monthly",
     "status": "pending_payment",
     "payment_link": "{{ $baseUrl }}/pay/3f1c9a52-...",
+    "link_type": "payment",
     "created_at": "2026-10-01T14:30:00Z"
   }
 }</pre>

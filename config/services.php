@@ -179,6 +179,9 @@ return [
         'public_key_production' => env('FLUIDPAY_PUBLIC_KEY_PRODUCTION'),
         'api_key'               => env('FLUIDPAY_API_KEY'),
         'api_key_production'    => env('FLUIDPAY_API_KEY_PRODUCTION'),
+        // Signing secret of the FluidPay webhook for subscription auto-pay, when clients share
+        // SimpHub's FluidPay account (a client's own secret on its Subscriptions tab wins).
+        'webhook_secret'        => env('FLUIDPAY_WEBHOOK_SECRET'),
     ],
 
     'wave' => [
